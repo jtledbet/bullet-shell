@@ -6,7 +6,7 @@ import { pixelRatio } from '../display';
 import { canFullscreen, toggleFullscreen } from '../fullscreen';
 import { devLog } from '../devlog';
 import { refreshMusic } from '../music';
-import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, setDevFlare, setDevShotgun, setLabels, setMuted } from '../storage';
+import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, setDevFlare, setDevShotgun, setLabels, setMuted, setStars, starsOn } from '../storage';
 import { POWER_NAMES, POWER_TIPS, TRAIT_COLOURS, type Trait } from '../traits';
 import type { HudState, MapState, ShopActions, ShopView } from './GameScene';
 import type { CardIcon, Upgrade } from '../upgrades';
@@ -22,6 +22,28 @@ const RADAR_SIZE = 9;
 const RADAR_ALPHA = 0.7;
 /** Ignore taps on a fresh menu briefly, so a thumb lifting mid-fight can't pick for you. */
 const MENU_ARM_MS = 400;
+/**
+ * Menus answer the mouse and the keyboard as well as touch (Max, 2026-11-26: "this should be playable
+ * for anybody"). One button at a time has the focus: it's the teal one; the rest are grey. Pointing
+ * at a button moves the focus there; WASD or the arrow keys move it to the nearest button that way;
+ * Enter presses it. (Space stays pause and resume.) Cards keep their colour and thicken instead.
+ */
+const FOCUS_TEAL = 0x5eead4;
+const REST_GREY = 0x475569;
+const MENU_KEYS: Record<string, [number, number]> = {
+  KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1],
+  KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
+};
+
+/** A button in the open menu: what it is, what pressing it does, and how it looks at rest. */
+interface Focusable {
+  target: Phaser.GameObjects.Rectangle;
+  press: () => void;
+  /** Plain buttons go teal with the focus; cards (level-up and shop) keep their own colour and thicken. */
+  plain: boolean;
+  colour: number;
+  width: number;
+}
 /** The HUD is hidden during the tutorial, then snaps in when the fight starts. */
 const HUD_SNAP_MS = 140;
 /** The build orb at the foot of the live game's pause menu: ember-warm, leading to the preview build. */
@@ -98,6 +120,8 @@ export class UIScene extends Phaser.Scene {
   /** Developer extra: the pause menu's shotgun switch was flipped. */
   onDevShotgun?: (on: boolean) => void;
   onDevFlare?: (on: boolean) => void;
+  /** The background option: stars (true) or the grid. */
+  onStars?: (on: boolean) => void;
   private ability!: Phaser.GameObjects.Container;
   private abilityGfx!: Phaser.GameObjects.Graphics;
   /** The power's name beside its button: always on desktop, and on phones when labels are on. */
@@ -130,6 +154,10 @@ export class UIScene extends Phaser.Scene {
   private stars?: Phaser.GameObjects.Graphics;
   private starTravel = 0;
   private info!: Phaser.GameObjects.Text;
+  /** Health as numbers beside its bar, and frames a second beside that (Max, 2026-11-26). */
+  private vitals!: Phaser.GameObjects.Text;
+  private fpsText!: Phaser.GameObjects.Text;
+  private fpsAt = 0;
   /** Whether the HUD (bars, info line, minimap, gem radar) is showing; off during the tutorial. */
   private hudShown = false;
   private hint?: Phaser.GameObjects.Text;
@@ -154,6 +182,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   create() {
+    this.input.keyboard?.on('keydown', (ev: KeyboardEvent) => this.menuKey(ev));
     this.menu = this.menuBuild = undefined;
     this.cameras.main.setOrigin(0, 0).setZoom(pixelRatio());
     // Right-click does nothing, including the browser's own menu.
@@ -165,6 +194,8 @@ export class UIScene extends Phaser.Scene {
     this.map = this.add.graphics();
     this.radar = this.add.graphics();
     this.info =this.label(PAD, PAD + 22, '', { fontSize: '15px', color: '#cbd5e1' });
+    this.vitals = this.label(0, PAD + 6, '', { fontSize: '12px', color: '#cbd5e1' }).setOrigin(0, 0.5);
+    this.fpsText = this.label(0, PAD + 6, '', { fontSize: '12px', color: '#64748b' }).setOrigin(0, 0.5);
 
     const pauseBg = this.add.rectangle(0, 0, 44, 44, 0x1e293b, 0.7).setStrokeStyle(2, 0x334155);
     const pauseIcon = this.add.graphics().fillStyle(0xe2e8f0).fillRect(-8, -10, 5, 20).fillRect(3, -10, 5, 20);
@@ -233,7 +264,7 @@ export class UIScene extends Phaser.Scene {
     });
 
     this.hud.setAlpha(0);
-    this.info.setAlpha(0);
+    [this.info, this.vitals, this.fpsText].forEach((t) => t.setAlpha(0));
     this.hudShown = false;
     this.hint = this.label(this.w / 2, this.h - PAD, this.hintText(), { fontSize: '15px', color: '#94a3b8' }).setOrigin(0.5, 1);
     this.time.delayedCall(6000, () => this.dismissHint());
@@ -310,7 +341,7 @@ export class UIScene extends Phaser.Scene {
     if (s.tutorial) {
       this.hudShown = false;
       this.hud.clear().setAlpha(0);
-      this.info.setAlpha(0);
+      [this.info, this.vitals, this.fpsText].forEach((t) => t.setAlpha(0));
       this.map.clear();
       this.radar.clear();
       this.drawAbility(null);
@@ -318,13 +349,20 @@ export class UIScene extends Phaser.Scene {
     }
     if (!this.hudShown) {
       this.hudShown = true;
-      this.tweens.add({ targets: [this.hud, this.info], alpha: { from: 0, to: 1 }, duration: HUD_SNAP_MS, ease: 'Cubic.Out' });
+      this.tweens.add({ targets: [this.hud, this.info, this.vitals, this.fpsText], alpha: { from: 0, to: 1 }, duration: HUD_SNAP_MS, ease: 'Cubic.Out' });
     }
 
     g.fillStyle(0x1e293b).fillRoundedRect(PAD, PAD, barW, 12, 6);
     const hpW = Math.max(0, (s.hp / s.maxHp) * barW);
     // Rounded rects glitch when narrower than their corner radius.
     if (hpW > 0) g.fillStyle(0xf43f5e).fillRoundedRect(PAD, PAD, hpW, 12, Math.min(6, hpW / 2));
+    // The numbers beside the bar; frames a second beside them, redrawn twice a second (text costs a redraw each change).
+    this.vitals.setText(`${Math.ceil(Math.max(0, s.hp))}/${Math.round(s.maxHp)}`).setX(PAD + barW + 10);
+    if (this.time.now >= this.fpsAt) {
+      this.fpsAt = this.time.now + 500;
+      this.fpsText.setText(`${Math.round(this.game.loop.actualFps)} fps`);
+    }
+    this.fpsText.setX(this.vitals.x + this.vitals.width + 12);
 
     g.fillStyle(0x1e293b).fillRect(0, 0, w, 5);
     g.fillStyle(0x4ade80).fillRect(0, 0, (s.xp / s.xpNext) * w, 5);
@@ -558,7 +596,7 @@ export class UIScene extends Phaser.Scene {
       const tip = this
         .label(x, desc.y + desc.height + 10, u.tip ?? '', { fontSize: '13px', color: '#cbd5e1', align: 'center', wordWrap: { width: cardW - 24 }, lineSpacing: 2 })
         .setOrigin(0.5, 0);
-      this.makeButton(card, () => onPick(u));
+      this.makeButton(card, () => onPick(u), false, true);
       items.push(card, name, desc, tip, ...this.cardBadge(x, top, u.icon, colour));
     });
     return items;
@@ -610,7 +648,7 @@ export class UIScene extends Phaser.Scene {
       this.makeButton(card, () => {
         if (act.buy(i)) sfx.gem();
         redraw();
-      }, true);
+      }, true, true);
       items.push(card, name, desc, tip, price, ...this.cardBadge(x, top, o.icon, colour, afford ? 1 : 0.4));
     });
     // Underneath: what you have, a reroll, and the next wave.
@@ -676,6 +714,7 @@ export class UIScene extends Phaser.Scene {
         ...this.buildOrb(),
         ...this.soundButton(),
         ...this.labelsButton(),
+        ...this.backgroundButton(),
         ...(devOn() ? [...this.devShotgunButton(), ...this.devFlareButton()] : []),
         this.label(this.w - PAD, this.h - 14, `v${__APP_VERSION__} · ${__APP_COMMIT__}`, { fontSize: '11px', color: '#475569' }).setOrigin(1, 1),
         // Developer extra (only with `?dev`): how fast it's running and on what, for chasing down lag.
@@ -754,9 +793,29 @@ export class UIScene extends Phaser.Scene {
     return [btn, label];
   }
 
-  /** Developer extra (only with `?dev`): right of the labels button, the auto shotgun on or off. Saved, so every run starts with it. */
+  /** Right of the labels button: what's behind the run, the grid or stars (Max, 2026-11-25). Saved. */
+  private backgroundButton() {
+    const x = PAD + 260 + 85;
+    const y = PAD + 14;
+    const btn = this.add.rectangle(x, y, 170, 44, 0x1e293b).setStrokeStyle(2, 0x475569);
+    const label = this.label(x, y, starsOn() ? 'Background: stars' : 'Background: grid', { fontSize: '16px', color: '#cbd5e1' }).setOrigin(0.5);
+    this.makeButton(
+      btn,
+      () => {
+        setStars(!starsOn());
+        this.onStars?.(starsOn());
+        sfx.click();
+        if (this.menu) this.buildMenu();
+      },
+      true,
+    );
+    this.tip(btn, 'Behind the run: the grid, or stars.');
+    return [btn, label];
+  }
+
+  /** Developer extra (only with `?dev`): right of the background button, the auto shotgun on or off. Saved, so every run starts with it. */
   private devShotgunButton() {
-    const x = PAD + 60 + 260;
+    const x = PAD + 60 + 440;
     const y = PAD + 14;
     const btn = this.add.rectangle(x, y, 120, 44, 0x1e293b).setStrokeStyle(2, 0x475569);
     const label = this.label(x, y, devShotgunOn() ? 'Shotgun: on' : 'Shotgun: off', { fontSize: '16px', color: '#cbd5e1' }).setOrigin(0.5);
@@ -775,7 +834,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Developer extra (only with `?dev`): right of the shotgun switch, the flare on or off. Saved. */
   private devFlareButton() {
-    const x = PAD + 60 + 390;
+    const x = PAD + 60 + 570;
     const y = PAD + 14;
     const btn = this.add.rectangle(x, y, 120, 44, 0x1e293b).setStrokeStyle(2, 0x475569);
     const label = this.label(x, y, devFlareOn() ? 'Flare: on' : 'Flare: off', { fontSize: '16px', color: '#cbd5e1' }).setOrigin(0.5);
@@ -821,6 +880,9 @@ export class UIScene extends Phaser.Scene {
     this.hideTip();
     this.menu?.destroy();
     this.menu = this.menuBuild = undefined;
+    this.focusables = [];
+    this.focused = -1;
+    this.focusAt = null;
     this.pauseBtn.setVisible(true);
     this.fsBtn?.setDepth(150);
     this.wakeCorner();
@@ -908,7 +970,55 @@ export class UIScene extends Phaser.Scene {
     this.abilityCaption.setVisible(false);
     this.menuBuild = build;
     this.menuOpenedAt = this.time.now;
+    this.focusAt = null;
     this.buildMenu();
+  }
+
+  /** The open menu's buttons, which has the focus, and where it was (so a rebuilt menu keeps it). */
+  private focusables: Focusable[] = [];
+  private focused = -1;
+  private focusAt: { x: number; y: number } | null = null;
+
+  /** Gives a button the focus: teal (or, for a card, a thicker edge in its colour); every other at rest. */
+  private focus(i: number) {
+    this.focused = i;
+    this.focusables.forEach((f, j) => {
+      const on = j === i;
+      if (f.plain) f.target.setStrokeStyle(f.width, on ? FOCUS_TEAL : REST_GREY);
+      else f.target.setStrokeStyle(on ? f.width + 2 : f.width, f.colour);
+    });
+    const f = this.focusables[i];
+    if (f) this.focusAt = { x: f.target.getBounds().centerX, y: f.target.getBounds().centerY };
+  }
+
+  /** Moves the focus to the nearest button in a direction (dx, dy), favouring ones straight that way. */
+  private moveFocus(dx: number, dy: number) {
+    const from = this.focusables[this.focused]?.target.getBounds();
+    if (!from) return this.focus(0);
+    let best = -1;
+    let bestScore = Infinity;
+    this.focusables.forEach((f, i) => {
+      if (i === this.focused) return;
+      const b = f.target.getBounds();
+      const vx = b.centerX - from.centerX;
+      const vy = b.centerY - from.centerY;
+      const along = vx * dx + vy * dy;
+      if (along <= 1) return;
+      const score = along + 2 * Math.abs(vx * dy - vy * dx);
+      if (score < bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    });
+    if (best >= 0) this.focus(best);
+  }
+
+  /** WASD and the arrows move the focus in the open menu; Enter presses the focused button. */
+  private menuKey(ev: KeyboardEvent) {
+    if (!this.menu || !this.focusables.length) return;
+    const dir = MENU_KEYS[ev.code];
+    if (dir) return this.moveFocus(dir[0], dir[1]);
+    if ((ev.code === 'Enter' || ev.code === 'NumpadEnter') && this.time.now - this.menuOpenedAt > MENU_ARM_MS) this.focusables[this.focused]?.press();
   }
 
   private buildMenu() {
@@ -916,12 +1026,26 @@ export class UIScene extends Phaser.Scene {
     this.hideTip();
     this.menu?.destroy();
     const dim = this.add.rectangle(0, 0, this.w, this.h, 0x020617, 0.75).setOrigin(0);
+    this.focusables = [];
     this.menu = this.add.container(0, 0, [dim, ...this.menuBuild()]).setDepth(200);
+    // The focus: where it was before a rebuild; on a fresh menu, the first card, else the first teal button.
+    const at = this.focusAt;
+    const kept = at ? this.focusables.findIndex((f) => Math.hypot(f.target.getBounds().centerX - at.x, f.target.getBounds().centerY - at.y) < 2) : -1;
+    const card = this.focusables.findIndex((f) => !f.plain);
+    const teal = this.focusables.findIndex((f) => f.colour === FOCUS_TEAL);
+    this.focus(kept >= 0 ? kept : card >= 0 ? card : Math.max(0, teal));
   }
 
   /** Fires only when a press both starts and ends on the button, after the arm delay. */
-  private makeButton(target: Phaser.GameObjects.Rectangle, action: () => void, keepOpen = false) {
+  private makeButton(target: Phaser.GameObjects.Rectangle, action: () => void, keepOpen = false, card = false) {
     let armed = false;
+    // A keepOpen action rebuilds the menu itself.
+    const press = () => {
+      if (keepOpen) return action();
+      sfx.click();
+      this.closeMenu();
+      action();
+    };
     target.setInteractive({ useHandCursor: true });
     target.on('pointerdown', (p: Phaser.Input.Pointer) => {
       // Left button or touch only.
@@ -929,13 +1053,14 @@ export class UIScene extends Phaser.Scene {
     });
     target.on('pointerout', () => (armed = false));
     target.on('pointerup', () => {
-      if (!armed) return;
-      // A keepOpen action rebuilds the menu itself.
-      if (keepOpen) return action();
-      sfx.click();
-      this.closeMenu();
-      action();
+      if (armed) press();
     });
+    // In a menu, a button with an edge can take the focus (invisible hit areas can't show it).
+    if (!this.menuBuild || !target.isStroked) return;
+    const colour = target.strokeColor;
+    const f: Focusable = { target, press, plain: !card, colour, width: target.lineWidth };
+    this.focusables.push(f);
+    target.on('pointerover', () => this.focus(this.focusables.indexOf(f)));
   }
 
   /** Four corner brackets: pointing out to go fullscreen, pointing in to leave it. */

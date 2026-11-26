@@ -5,7 +5,7 @@ const bg = () => evaluate(`game.config.backgroundColor.color`);
 const setLabels = (on) => evaluate(`import('/src/storage.ts').then(m => { m.setLabels(${on}); return true; })`);
 
 // --- Nudges for a player who has done nothing.
-check('orientation: the measured room, ruled with the grid, no stars', (await bg()) === 0x0b1222 && (await evaluate(`${G}.grid.view.visible`)) && (await evaluate(`${G}.stars === undefined`)), await bg());
+check('orientation: the measured room, ruled with the grid, no stars', (await bg()) === 0x0b1222 && (await evaluate(`${G}.grid.view.visible`)) && (await evaluate(`(!${G}.space && ${G}.stars.commandBuffer.length === 0)`)), await bg());
 // One curious seed, so the run is the same every time; hold the idle clock still until the first hint has gone.
 await evaluate(`(() => { const s = ${G}; s.enemies.getChildren().forEach(e => e.disableBody(true, true)); s.spawnSeed('curious', s.player.x + 260, s.player.y, 0); })()`);
 for (let i = 0; i < 40 && (await uiTexts()).some((x) => x.includes('wasd')); i++) { await evaluate(`${G}.idleTime = 0`); await sleep(250); }
@@ -26,7 +26,7 @@ check('after any input: no more nudges, even next run', (await evaluate(`${G}.nu
 
 // --- The run: backdrop, grid, shots.
 await evaluate(`(() => { const s = ${G}; s.traits.rage = 2; s.lastTrait = 'rage'; s.endTutorial('absorbed'); s.stats.maxHp = s.hp = 1e9; })()`); await sleep(1600);
-const g = await evaluate(`({ bg: game.config.backgroundColor.color, vis: ${G}.grid.view.visible, waves: ${G}.grid.waves, stars: ${G}.stars === undefined ? 'none' : 'some' })`);
+const g = await evaluate(`({ bg: game.config.backgroundColor.color, vis: ${G}.grid.view.visible, waves: ${G}.grid.waves, stars: (!${G}.space && ${G}.stars.commandBuffer.length === 0) ? 'none' : 'some' })`);
 check('run: the same ruled room, the grid stays, no stars', g.bg === 0x0b1222 && g.vis && g.waves && g.stars === 'none', g);
 await evaluate(`(() => { const s = ${G}; s.shoot(0.7, 300, 3, false); s.shoot(-2.2, 300, 3, true); })()`); await sleep(120);
 const shots = await evaluate(`${G}.bullets.getChildren().filter(b => b.active).map(b => ({ key: b.texture.key, rot: +b.rotation.toFixed(2), off: +Math.hypot(b.body.center.x - b.x, b.body.center.y - b.y).toFixed(2), add: b.blendMode === 1 }))`);
@@ -44,7 +44,7 @@ check('labels on: power named beside its button', cap.vis && cap.text === 'burst
 const jitter = await evaluate(`new Promise(r => { const xs = new Set(); let n = 0; const f = () => { xs.add(${U}.ability.x.toFixed(2)); if (++n < 12) requestAnimationFrame(f); else r(xs.size); }; requestAnimationFrame(f); })`);
 check('rage button trembles when ready', jitter > 3, jitter);
 await evaluate(`${G}.useAbility()`); await sleep(120);
-check('using it: a ring and its name', (await evaluate(`${G}.powerFx.commandBuffer.length`)) > 0 && (await uiTexts()).filter((x) => x === 'burst').length === 2, await uiTexts());
+check('using it: a ring and its name', (await evaluate(`${G}.powerFx.commandBuffer.length`)) > 0 && (await uiTexts()).filter((x) => x === 'burst').length === 2, { texts: await uiTexts(), menu: await evaluate(`!!${U}.menu`), card: await evaluate(`!!${U}.powerCard`), labels: await evaluate(`import('/src/storage.ts').then(m => m.labelsOn())`) });
 await shot('power.png');
 // No new arrivals: one spawned this frame stands still until the next, which would read as not chasing.
 await evaluate(`(() => { const s = ${G}; s.traits = { hard: 0, calm: 3, rage: 0 }; s.lastTrait = 'calm'; s.abilityCooldown = 0; s.fireCooldown = 1e9; s.spawnTimer = 1e9; s.bullets.getChildren().forEach(b => b.disableBody(true, true)); s.enemies.getChildren().filter(e => e.active).forEach(e => { e.setData('speed', 90); e.setData('hp', 1e9); }); })()`); await sleep(300);
@@ -87,4 +87,10 @@ check('"resume": straight into the run as the same core', !st.tutorial && st.tra
 await evaluate(`${G}.scene.restart({})`); await sleep(1200);
 check('a plain restart goes back to orientation', (await evaluate(`${G}.tutorial`)) && (await bg()) === 0x0b1222);
 await setLabels(false);
+// --- Health as numbers, and frames a second.
+await evaluate(`${G}.scene.restart({ resume: { mode: 'heaven', traits: { hard: 0, calm: 0, rage: 2 }, lastTrait: 'rage' } })`); await sleep(1500);
+await evaluate(`(() => { const s = ${G}; s.stats.maxHp = 100; s.hp = 73.4; return true; })()`); await sleep(700);
+const vit = await evaluate(`({ hp: ${U}.vitals.text, fps: ${U}.fpsText.text, right: ${U}.vitals.x > 32 + 100, shown: ${U}.vitals.alpha > 0.9 })`);
+check('health shows as numbers beside its bar, and frames a second beside them (Max, 2026-11-26)', vit.hp === '74/100' && /^\d+ fps$/.test(vit.fps) && vit.right && vit.shown, vit);
+await evaluate(`(() => { const s = ${G}; s.stats.maxHp = s.hp = 1e9; return true; })()`);
 t.done();

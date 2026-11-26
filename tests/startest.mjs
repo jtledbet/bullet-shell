@@ -3,7 +3,7 @@
 import { open } from './cdp.mjs';
 const t = await open({ out: process.argv[2], port: 9356, url: 'http://127.0.0.1:5173/?fullres', width: 1280, height: 720, dsf: 1 });
 const { evaluate, shot, check, sleep, G, U } = t;
-const room = () => evaluate(`({ bg: game.config.backgroundColor.color, grid: ${G}.grid.view.visible, kind: ${G}.grid.view.type, waves: ${G}.grid.waves, stars: ${G}.stars === undefined ? 'none' : 'some' })`);
+const room = () => evaluate(`({ bg: game.config.backgroundColor.color, grid: ${G}.grid.view.visible, kind: ${G}.grid.view.type, waves: ${G}.grid.waves, stars: (!${G}.space && ${G}.stars.commandBuffer.length === 0) ? 'none' : 'some' })`);
 const NAVY = 0x0b1222;
 
 await evaluate(`(() => { const s = ${G}; s.enemies.getChildren().forEach(e => e.disableBody(true, true)); s.spawnSeed('curious', s.player.x + 200, s.player.y - 40, 0); return true; })()`);

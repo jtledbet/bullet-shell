@@ -15,6 +15,8 @@ interface Save {
   muted: boolean;
   /** Name plates over the tutorial seeds. */
   labels: boolean;
+  /** Stars behind the run instead of the grid (Max, 2026-11-25). */
+  stars: boolean;
   best: BestRun | null;
   /** Developer extras on this device (turned on with `?dev` in the URL), and the auto shotgun among them. */
   dev: boolean;
@@ -34,13 +36,14 @@ function read(): Save {
     return {
       muted: parsed?.muted === true,
       labels: parsed?.labels === true,
+      stars: parsed?.stars === true,
       best: validBest(parsed?.best),
       dev: parsed?.dev === true,
       devShotgun: parsed?.devShotgun === true,
       devFlare: parsed?.devFlare === true,
     };
   } catch {
-    return { muted: false, labels: false, best: null, dev: false, devShotgun: false, devFlare: false };
+    return { muted: false, labels: false, stars: false, best: null, dev: false, devShotgun: false, devFlare: false };
   }
 }
 
@@ -65,6 +68,13 @@ export const labelsOn = () => save.labels;
 
 export function setLabels(on: boolean) {
   save.labels = on;
+  write();
+}
+
+export const starsOn = () => save.stars;
+
+export function setStars(on: boolean) {
+  save.stars = on;
   write();
 }
 

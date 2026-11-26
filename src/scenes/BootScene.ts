@@ -280,7 +280,7 @@ export class BootScene extends Phaser.Scene {
   }
 
   /**
-   * A gem: a small green cube seen from above one corner, on a faint green glow (Max, 2026-11-25:
+   * A gem: a small cube seen from above one corner, on a faint glow (Max, 2026-11-25:
    * "3d green squares. nothing fancy. maybe a faint glow"). Drawn once here, the same size as before,
    * so it costs nothing more in play.
    */
@@ -289,9 +289,9 @@ export class BootScene extends Phaser.Scene {
     const canvas = this.textures.createCanvas('gem', px, px)!;
     const ctx = canvas.getContext();
     const halo = ctx.createRadialGradient(px / 2, px / 2, 0, px / 2, px / 2, px / 2);
-    halo.addColorStop(0, 'rgba(74,222,128,0.6)');
-    halo.addColorStop(0.6, 'rgba(74,222,128,0.25)');
-    halo.addColorStop(1, 'rgba(74,222,128,0)');
+    halo.addColorStop(0, 'rgba(255,255,255,0.6)');
+    halo.addColorStop(0.6, 'rgba(255,255,255,0.25)');
+    halo.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = halo;
     ctx.fillRect(0, 0, px, px);
     const face = (colour: string, pts: [number, number][]) => {
@@ -301,10 +301,11 @@ export class BootScene extends Phaser.Scene {
       ctx.closePath();
       ctx.fill();
     };
-    // World units, 16 across: the lit top, the left side, the shaded right side.
-    face('#86efac', [[8, 3], [13, 5.5], [8, 8], [3, 5.5]]);
-    face('#4ade80', [[3, 5.5], [8, 8], [8, 13.5], [3, 11]]);
-    face('#16a34a', [[8, 8], [13, 5.5], [13, 11], [8, 13.5]]);
+    // World units, 16 across: the lit top, the left side, the shaded right side. White and greys: the
+    // game tints it, green, or the core's class colour once it has one.
+    face('#ffffff', [[8, 3], [13, 5.5], [8, 8], [3, 5.5]]);
+    face('#bfbfbf', [[3, 5.5], [8, 8], [8, 13.5], [3, 11]]);
+    face('#737373', [[8, 8], [13, 5.5], [13, 11], [8, 13.5]]);
     canvas.refresh();
   }
 

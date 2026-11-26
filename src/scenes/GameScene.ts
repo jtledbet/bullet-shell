@@ -6,11 +6,12 @@ import { Face } from '../face';
 import { sfx } from '../audio';
 import { pixelRatio, TEX_SCALE } from '../display';
 import { lullHum, restHum, setDanger, setHum, setPauseMusic } from '../music';
-import { bestRun, devFlareOn, devShotgunOn, labelsOn, recordRun, setDev, setLabels } from '../storage';
+import { bestRun, devFlareOn, devShotgunOn, labelsOn, recordRun, setDev, setLabels, starsOn } from '../storage';
 import { CORE_COLOURS, CORE_WHITE, POWER_NAMES, TRAIT_COLOURS, type Trait } from '../traits';
 import { baseStats, rollUpgrades, type Stats } from '../upgrades';
 import { priceOf, rerollPrice, rollShop, SHOP_OFFERS, type ShopItem } from '../shop';
-import { WaveGrid } from '../wavegrid';
+import { RIPPLES, WaveGrid, type RippleKind } from '../wavegrid';
+import { Starfield, STAR_LAYERS, STAR_SPAN } from '../starfield';
 
 type Sprite = Phaser.Physics.Arcade.Sprite;
 type Vec = Phaser.Math.Vector2;
@@ -71,7 +72,36 @@ export const YOU_AGAIN_WORDS = [
   'またお前か...',
   '又是你...',
   '또 너야...',
+  'jij weer...',
+  'du igen...',
+  'znowu ty...',
+  'yine sen...',
+  'πάλι εσύ...',
+  'знову ти...',
+  'kamu lagi...',
+  'taas sinä...',
+  'फिर से तुम...',
+  'lại là mày...',
+  'أنت مجددًا...',
 ] as const;
+/**
+ * Bullet time (Max, 2026-11-25): once a run, the first blast after BULLET_TIME_AFTER seconds of play
+ * cuts the camera in close, leaning toward the blast, and slows the world while its wave rolls
+ * through the grid, then eases back. A surprise, so once only, and on the grid only (not with stars).
+ */
+const BULLET_TIME_AFTER = 180;
+/** Real seconds all told, the last BULLET_TIME_EASE of them easing back. */
+const BULLET_TIME_SECONDS = 1.6;
+const BULLET_TIME_EASE = 0.5;
+const BULLET_TIME_SPEED = 0.2;
+const BULLET_TIME_ZOOM = 1.5;
+/** How far the camera leans toward the blast: 0 not at all, 1 centred on it. */
+const BULLET_TIME_LEAN = 0.6;
+/** A gem announces itself with a quick spin as it lands (Max, 2026-11-25: "just a ping"). */
+const GEM_SPIN_SECONDS = 0.45;
+const GEM_SPIN_TURNS = 2;
+/** Gems are green until the core has a class, then they wear its colour (Max: "red with rage, blue with phase"). */
+const GEM_GREEN = 0x4ade80;
 /**
  * The crowd's rare words (Max, 2026-11-25): "you again...". Only on a run started with the death
  * screen's "resume" (the same core, straight back in), at most once, at a random moment some way in, from an enemy close
@@ -658,6 +688,17 @@ export class GameScene extends Phaser.Scene {
   private notYetAt = -Infinity;
   /** When (run seconds) an enemy will say "you again..." on this run; null if it won't (or already has). */
   private youAgainAt: number | null = null;
+  /** Stars behind the run instead of the grid (the pause menu's option), drawn each frame. */
+  private stars!: Phaser.GameObjects.Graphics;
+  private readonly starfield = new Starfield();
+  private space = false;
+  /** Bullet time: from when (run seconds) a blast sets it off (null once it has, this run), real seconds left, where, and the camera's extra zoom. */
+  private bulletTimeAt: number | null = null;
+  private bulletLeft = 0;
+  private bulletAt = { x: 0, y: 0 };
+  private bulletZoom = 1;
+  /** The colour gems are now: green, or the core's class colour. */
+  private gemColour = GEM_GREEN;
   private irritated = false;
   private bumps = 0;
   private bumpLeft = 0;
@@ -720,6 +761,8 @@ export class GameScene extends Phaser.Scene {
     this.abilityCooldown = this.phaseLeft = this.braceLeft = 0;
     this.charmLeft = this.gulp = this.reticleAlpha = this.arcFade = this.arcNudge = 0;
     this.notYetAt = -Infinity;
+    this.bulletTimeAt = BULLET_TIME_AFTER;
+    this.gemColour = GEM_GREEN;
     this.youAgainAt = resume && Math.random() < YOU_AGAIN_CHANCE ? Phaser.Math.FloatBetween(YOU_AGAIN_FROM, YOU_AGAIN_TO) : null;
     setPauseMusic(false);
     setHum(true);
@@ -729,6 +772,9 @@ export class GameScene extends Phaser.Scene {
     // Bent by explosives' waves where WebGL allows (see wavegrid.ts).
     this.grid = new WaveGrid(this, GRID_TILE, GRID_SIZE, GRID_COLOUR);
     this.setBackdrop(FIELD_COLOUR);
+    this.stars = this.add.graphics().setDepth(-1);
+    this.space = false;
+    if (resume && starsOn()) this.setSpace(true);
     this.powerFx = this.add.graphics().setDepth(12);
     this.shieldFx = this.add.graphics().setDepth(12);
     this.rescued = false;
@@ -799,6 +845,7 @@ export class GameScene extends Phaser.Scene {
     const cam = this.cameras.main;
     cam.setBackgroundColor('rgba(0,0,0,0)');
     cam.startFollow(this.player, true, 0.15, 0.15);
+    this.endBulletTime();
     this.zoomFactor = this.tutorial ? ZOOM_CLOSE : ZOOM_QUIET;
     this.fitZoom();
     this.scale.on('resize', this.fitZoom, this);
@@ -842,6 +889,7 @@ export class GameScene extends Phaser.Scene {
     this.ui.onAbilityRequested = () => this.useAbility();
     this.ui.onDevShotgun = (on) => this.setAutoShotgun(on);
     this.ui.onDevFlare = (on) => this.setDevFlare(on);
+    this.ui.onStars = (on) => this.setSpace(on);
     if (devFlareOn()) this.setDevFlare(true);
     this.autoShotgun = false;
     if (devShotgunOn()) this.setAutoShotgun(true);
@@ -920,7 +968,8 @@ export class GameScene extends Phaser.Scene {
     }
     // The "turn your phone sideways" overlay covers the game; don't play on underneath it.
     if (this.rotatePrompt.matches) return this.pauseGame();
-    const dt = delta / 1000;
+    // Bullet time runs on real seconds; everything else on the world's, slowed while it lasts.
+    const dt = (delta / 1000) * this.bulletTime(delta / 1000);
     // The run clock (and so difficulty) starts after the tutorial.
     if (!this.tutorial) this.elapsed += dt;
     else this.notes.seconds += dt;
@@ -930,6 +979,7 @@ export class GameScene extends Phaser.Scene {
     this.watchTutorial(dt);
     this.steerEnemies(dt);
     this.pullGems();
+    this.spinGems();
     this.updateZoom(dt);
     this.ageBullets(this.bullets, dt);
     this.ageBullets(this.enemyBullets, dt);
@@ -983,6 +1033,7 @@ export class GameScene extends Phaser.Scene {
     const kx = Math.cos(this.blastAngle) * k;
     const ky = Math.sin(this.blastAngle) * k;
     this.grid.place(snap(v.centerX) + kx, snap(v.centerY) + ky, dt, this.cameras.main.zoom);
+    this.drawStars(kx, ky);
   }
 
   /**
@@ -1278,7 +1329,7 @@ export class GameScene extends Phaser.Scene {
       }
       const target = Phaser.Math.Linear(ZOOM_QUIET, ZOOM_SWARM, Math.min(1, count / PRESSURE_FULL));
       this.zoomFactor += (target - this.zoomFactor) * (1 - Math.exp(-PRESSURE_ZOOM_RATE * dt));
-      this.cameras.main.setZoom(this.baseZoom * this.zoomFactor);
+      this.cameras.main.setZoom(this.baseZoom * this.zoomFactor * this.bulletZoom);
       return;
     }
     let target = ZOOM_CLOSE;
@@ -1825,7 +1876,8 @@ export class GameScene extends Phaser.Scene {
     this.tutorial = false;
     this.mode = hell ? 'hell' : 'heaven';
     this.stats.damage *= 1 + RAGE_DAMAGE * this.trait('rage');
-    // The run goes on in the same measured room: the grid stays.
+    // The run goes on in the same measured room: the grid stays, unless the player chose stars.
+    if (starsOn()) this.setSpace(true);
     this.spawnTimer = 1.5;
   }
 
@@ -1948,7 +2000,7 @@ export class GameScene extends Phaser.Scene {
     }
     sfx.boom();
     this.gridKick = BLAST_KICK_MS / 1000;
-    this.grid.ripple(x, y, 'flare');
+    this.ripple(x, y, 'flare');
     this.flecks.explode(16, x, y);
     const colour = lerpColor(this.coreColour, 0xffffff, 0.3);
     // A glow that swells past the blast's edge, white-hot in the middle, and a ring that marks its reach.
@@ -2023,7 +2075,7 @@ export class GameScene extends Phaser.Scene {
     }
     // The background jolts, as with a shotgun blast, and a wave rolls out from you.
     this.gridKick = BLAST_KICK_MS / 1000;
-    this.grid.ripple(p.x, p.y, 'burst');
+    this.ripple(p.x, p.y, 'burst');
     const colour = TRAIT_COLOURS.rage;
     this.tweens.addCounter({
       from: 0,
@@ -2061,7 +2113,7 @@ export class GameScene extends Phaser.Scene {
     if (blast === this.impactBlast) return;
     this.impactBlast = blast;
     this.gridKick = BLAST_KICK_MS / 1000;
-    this.grid.ripple(x, y, 'shot');
+    this.ripple(x, y, 'shot');
     this.followGrid();
     if (this.hitStop > 0) return;
     this.hitStop = (this.autoShotgun ? AUTO_HIT_STOP_MS : HIT_STOP_MS) / 1000;
@@ -2501,7 +2553,7 @@ export class GameScene extends Phaser.Scene {
     for (const obj of this.enemyBullets.getChildren()) (obj as Sprite).disableBody(true, true);
     this.cameras.main.flash(260, 255, 255, 255);
     // The biggest wave of all, out from you.
-    this.grid.ripple(this.player.x, this.player.y, 'clear');
+    this.ripple(this.player.x, this.player.y, 'clear');
     sfx.boom();
   }
 
@@ -2510,7 +2562,7 @@ export class GameScene extends Phaser.Scene {
     const g = this.gems.get() as Sprite | null;
     if (!g) return this.mergeGem();
     g.enableBody(true, x, y, true, true);
-    g.setScale(SPRITE_SCALE).setDepth(3).setAlpha(1).setBlendMode(Phaser.BlendModes.NORMAL).setData({ worth: 1, born: this.elapsed });
+    g.setScale(SPRITE_SCALE).setDepth(3).setAlpha(1).setBlendMode(Phaser.BlendModes.NORMAL).setTint(gemTint(this.gemColour)).setData({ worth: 1, born: this.elapsed });
   }
 
   /**
@@ -2539,6 +2591,91 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Gems and motes of energy within reach fly to you. */
+  /** Gems spin as they land, and wear the core's class colour (green until it has one). */
+  private spinGems() {
+    const t = this.tutorial ? null : this.strongestTrait();
+    const colour = t ? TRAIT_COLOURS[t] : GEM_GREEN;
+    const recolour = colour !== this.gemColour;
+    this.gemColour = colour;
+    for (const obj of this.gems.getChildren()) {
+      const g = obj as Sprite;
+      if (!g.active) continue;
+      if (recolour) g.setTint(gemTint(colour));
+      const age = this.elapsed - (g.getData('born') as number);
+      if (age < GEM_SPIN_SECONDS) g.scaleX = g.scaleY * Math.abs(Math.cos((Math.PI * GEM_SPIN_TURNS * age) / GEM_SPIN_SECONDS));
+      else if (g.scaleX !== g.scaleY) g.scaleX = g.scaleY;
+    }
+  }
+
+  /**
+   * Stars or the grid behind the run (Max, 2026-11-25: an option in the pause menu). Stars: the grid
+   * goes, and black space with the star layers comes in, as before v0.26.0. Orientation keeps the grid.
+   */
+  setSpace(on: boolean) {
+    this.space = on && !this.tutorial;
+    this.grid.setHidden(this.space);
+    this.setBackdrop(this.space ? 0x000000 : FIELD_COLOUR);
+    this.drawStars();
+  }
+
+  /** The stars, when on: each layer wraps around the view, sliding by a fraction of the camera's travel; a blast jolts them too. */
+  private drawStars(kx = 0, ky = 0) {
+    const g = this.stars.clear();
+    if (!this.space) return;
+    const v = this.cameras.main.worldView;
+    const wrap = (n: number) => ((n % STAR_SPAN) + STAR_SPAN) % STAR_SPAN;
+    STAR_LAYERS.forEach((layer, i) => {
+      g.fillStyle(layer.colour, layer.alpha);
+      for (const s of this.starfield.spots[i]) {
+        const x = v.centerX - STAR_SPAN / 2 + wrap(s.x - v.centerX * layer.drift) + kx;
+        const y = v.centerY - STAR_SPAN / 2 + wrap(s.y - v.centerY * layer.drift) + ky;
+        if (x > v.x - 2 && x < v.right + 2 && y > v.y - 2 && y < v.bottom + 2) g.fillRect(x, y, layer.size, layer.size);
+      }
+    });
+  }
+
+  /** A blast's wave through the grid. The first one BULLET_TIME_AFTER seconds into a run sets off bullet time. */
+  private ripple(x: number, y: number, kind: RippleKind) {
+    this.grid.ripple(x, y, kind);
+    if (this.tutorial || this.space || !this.grid.waves || this.bulletTimeAt === null || this.elapsed < this.bulletTimeAt) return;
+    this.bulletTimeAt = null;
+    // Its ring is at least as strong as rage's burst, so a shotgun hit's small one shows too.
+    const ring = this.grid.rings[this.grid.rings.length - 1];
+    if (ring) ring.strength = Math.max(ring.strength, RIPPLES.burst.strength);
+    this.bulletLeft = BULLET_TIME_SECONDS;
+    this.bulletAt = { x, y };
+  }
+
+  /**
+   * Runs bullet time on real seconds and returns how fast the world goes now (1 is normal). The
+   * physics, timers and tweens slow on the same curve; the camera zooms in and leans toward the blast.
+   */
+  private bulletTime(real: number) {
+    if (this.bulletLeft <= 0) return 1;
+    this.bulletLeft = Math.max(0, this.bulletLeft - real);
+    // 1 through the slow part, easing to 0 over the last BULLET_TIME_EASE seconds.
+    const k = Math.min(1, this.bulletLeft / BULLET_TIME_EASE);
+    const ease = k * k * (3 - 2 * k);
+    const speed = Phaser.Math.Linear(1, BULLET_TIME_SPEED, ease);
+    this.physics.world.timeScale = 1 / speed;
+    this.time.timeScale = speed;
+    this.tweens.timeScale = speed;
+    this.bulletZoom = 1 + (BULLET_TIME_ZOOM - 1) * ease;
+    const lean = BULLET_TIME_LEAN * ease;
+    this.cameras.main.setFollowOffset((this.player.x - this.bulletAt.x) * lean, (this.player.y - this.bulletAt.y) * lean);
+    return speed;
+  }
+
+  /** Back to normal speed and framing at once (a new run, or game over mid-way). */
+  private endBulletTime() {
+    this.bulletLeft = 0;
+    this.bulletZoom = 1;
+    this.physics.world.timeScale = 1;
+    this.time.timeScale = 1;
+    this.tweens.timeScale = 1;
+    this.cameras.main.setFollowOffset(0, 0);
+  }
+
   private pullGems() {
     const r = this.stats.magnet * (this.lulling ? LULL_MAGNET : 1);
     const reach = r * r;
@@ -2656,6 +2793,7 @@ export class GameScene extends Phaser.Scene {
 
   private gameOver() {
     this.frozen = true;
+    this.endBulletTime();
     this.countdown.setVisible(false);
     setHum(false);
     this.physics.pause();
@@ -2669,6 +2807,11 @@ export class GameScene extends Phaser.Scene {
 }
 
 /** Blends two 0xRRGGBB colours; p = 0 gives `a`, 1 gives `b`. */
+/** A gem's tint: its colour, lifted a little, so the cube's lit top reads brighter than the colour itself. */
+function gemTint(colour: number) {
+  return lerpColor(colour, 0xffffff, 0.35);
+}
+
 function lerpColor(a: number, b: number, p: number) {
   const ch = (shift: number) => Math.round(Phaser.Math.Linear((a >> shift) & 0xff, (b >> shift) & 0xff, p)) << shift;
   return ch(16) | ch(8) | ch(0);

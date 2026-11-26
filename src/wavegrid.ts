@@ -104,6 +104,8 @@ export class WaveGrid {
   /** Rings in world coordinates, newest last. */
   readonly rings: Ring[] = [];
   private readonly packed = new Float32Array(MAX_RINGS * 4);
+  /** True while the run shows stars instead (Max's option): no lines, no rings. */
+  private hidden = false;
 
   constructor(scene: Phaser.Scene, tile: number, size: number, colour: number) {
     const plain = new URLSearchParams(window.location.search).has('plaingrid');
@@ -128,9 +130,17 @@ export class WaveGrid {
     return this.shader?.visible ? this.shader : this.lines;
   }
 
+  /** Hides the grid (stars behind the run instead), or shows it again. */
+  setHidden(hidden: boolean) {
+    this.hidden = hidden;
+    if (hidden) this.clear();
+    this.lines.setVisible(!hidden);
+    this.shader?.setVisible(false);
+  }
+
   /** Starts a ring at a world point. */
   ripple(x: number, y: number, kind: RippleKind) {
-    if (!this.waves) return;
+    if (!this.waves || this.hidden) return;
     const { strength, fade } = RIPPLES[kind];
     if (this.rings.length >= MAX_RINGS) this.rings.shift();
     this.rings.push({ x, y, age: 0, strength, fade });
@@ -147,6 +157,7 @@ export class WaveGrid {
    */
   place(x: number, y: number, dt: number, zoom: number) {
     this.lines.setPosition(x, y);
+    if (this.hidden) return;
     const shader = this.shader;
     if (!shader) return;
     for (const r of this.rings) r.age += dt;

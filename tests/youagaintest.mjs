@@ -56,7 +56,7 @@ const counts = await evaluate(`(() => { const s = ${G}, n = {}; s.lulling = fals
   for (let i = 0; i < 1000; i++) { s.forget(e); s.youAgainAt = 0; s.youAgain(); const th = s.thoughts.find(x => x.on === e); n[th.text.text] = (n[th.text.text] || 0) + 1; }
   s.forget(e); s.youAgainAt = null; return n; })()`);
 const share = Object.values(counts).map((c) => c / 1000);
-check(`${words.length} languages, English among them, each between 5% and 15% of 1000 draws`, words.length >= 6 && words.includes('you again...') && Object.keys(counts).length === words.length && share.every((x) => x > 0.05 && x < 0.15), counts);
+check(`${words.length} languages, English among them, each between half and one and a half times its fair share of 1000 draws`, words.length >= 6 && words.includes('you again...') && Object.keys(counts).length === words.length && share.every((x) => x > 0.5 / words.length && x < 1.5 / words.length), counts);
 
 // The lull between waves: it holds off.
 await evaluate(place(150, 's.youAgainAt = 70; s.lulling = true'));
