@@ -643,13 +643,17 @@ export class UIScene extends Phaser.Scene {
         this.title('Game over', h * 0.28),
         summary,
         record,
+        // The same three words as the pause menu (Max, 2026-11-25). Without a core to go back in as, reorient and retire.
         ...(onAgain
           ? [
-              ...this.menuButton('again', h * 0.64, onAgain, { dx: -PAIR_OFFSET * 2, tip: 'Straight back in as the same core, skipping orientation.' }),
+              ...this.menuButton('resume', h * 0.64, onAgain, { dx: -PAIR_OFFSET * 2, tip: 'Straight back in as the same core, skipping orientation.' }),
               ...this.menuButton('reorient', h * 0.64, onStart, { dx: 0.001, quiet: true, tip: 'Through orientation again. You could become something else.' }),
-              ...this.exitButton(h * 0.64, PAIR_OFFSET * 2),
+              ...this.exitButton(h * 0.64, PAIR_OFFSET * 2, 'retire'),
             ]
-          : [...this.menuButton('again', h * 0.64, onStart, { dx: -PAIR_OFFSET }), ...this.exitButton(h * 0.64)]),
+          : [
+              ...this.menuButton('reorient', h * 0.64, onStart, { dx: -PAIR_OFFSET, tip: 'Through orientation again. You could become something else.' }),
+              ...this.exitButton(h * 0.64, PAIR_OFFSET, 'retire'),
+            ]),
       ];
     });
   }

@@ -75,12 +75,12 @@ check('tap the same spot again: resumed', !(await evaluate(`${G}.paused`)));
 // --- Game over: again (same core, no orientation) and reorient.
 await evaluate(`(() => { const s = ${G}; s.traits = { hard: 0, calm: 0, rage: 2 }; s.outcome.traits = { ...s.traits }; s.gameOver(); })()`); await sleep(700);
 const over = await menuTexts();
-check('game over offers "again" and "reorient"', over.includes('again') && over.includes('reorient') && over.includes('exit to site'), over);
+check('game over says resume, reorient and retire, as the pause menu does (Max, 2026-11-25)', ['resume', 'reorient', 'retire'].every((x) => over.includes(x)) && !over.includes('again') && !over.includes('exit to site'), over);
 await shot('gameover.png');
-const again = await uiPoint(`u.menu.list.find(o => o.type === 'Text' && o.text === 'again')`);
+const again = await uiPoint(`u.menu.list.find(o => o.type === 'Text' && o.text === 'resume')`);
 await click(again.x, again.y); await sleep(1500);
 const st = await evaluate(`(() => { const s = ${G}; return { tutorial: s.tutorial, mode: s.mode, traits: { ...s.traits }, grid: s.grid.view.visible, bg: game.config.backgroundColor.color, hp: s.hp, hud: ${U}.hud.alpha }; })()`);
-check('"again": straight into the run as the same core', !st.tutorial && st.traits.rage === 2 && st.grid && st.bg === 0x0b1222 && st.hp === 100 && st.hud === 1, st);
+check('"resume": straight into the run as the same core', !st.tutorial && st.traits.rage === 2 && st.grid && st.bg === 0x0b1222 && st.hp === 100 && st.hud === 1, st);
 await evaluate(`${G}.scene.restart({})`); await sleep(1200);
 check('a plain restart goes back to orientation', (await evaluate(`${G}.tutorial`)) && (await bg()) === 0x0b1222);
 await setLabels(false);

@@ -105,7 +105,7 @@ const t = await open({ out: out + '-desktop', port: 9370, url: 'http://127.0.0.1
 // --- Phone, two sizes: each in its own process, since each harness ends its own process when done.
 const { spawnSync } = await import('node:child_process');
 for (const [w, h] of [[844, 390], [667, 375]]) {
-  const r = spawnSync(process.execPath, [new URL('./shopphone.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), `${out}-phone${w}`, String(w), String(h)], { encoding: 'utf-8' });
+  const r = spawnSync(process.execPath, [new URL('./shopphone.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), `${out}-phone${w}`, String(w), String(h), String(w === 844 ? 9384 : 9371)], { encoding: 'utf-8' });
   process.stdout.write(r.stdout + r.stderr);
 }
 t.done();

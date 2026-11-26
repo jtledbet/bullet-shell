@@ -59,6 +59,30 @@ const THOUGHTS = {
   fedUp: 'HEY',
   baffled: '?',
 } as const;
+/** "you again..." in several languages, each as likely as the others, so no one language comes first (Max, 2026-11-25). */
+export const YOU_AGAIN_WORDS = [
+  'you again...',
+  'tú otra vez...',
+  'encore toi...',
+  'du schon wieder...',
+  'ancora tu...',
+  'você de novo...',
+  'опять ты...',
+  'またお前か...',
+  '又是你...',
+  '또 너야...',
+] as const;
+/**
+ * The crowd's rare words (Max, 2026-11-25): "you again...". Only on a run started with the death
+ * screen's "resume" (the same core, straight back in), at most once, at a random moment some way in, from an enemy close
+ * to the core: funny, and a hint that this core has been here before. About one such run in two.
+ */
+const YOU_AGAIN_CHANCE = 0.5;
+const YOU_AGAIN_FROM = 60;
+const YOU_AGAIN_TO = 150;
+/** How near the core the enemy has to be (world px), so you can see who said it. */
+const YOU_AGAIN_NEAR = 240;
+const YOU_AGAIN_SECONDS = 2.5;
 const THOUGHT_SECONDS = 1.6;
 const THOUGHT_POOL = 24;
 /** Standing idle this long gets a "hey" from the seeds, before they lose patience at IDLE_IRRITATE_SECONDS. */
@@ -632,6 +656,8 @@ export class GameScene extends Phaser.Scene {
   /** The arc's swell when the power is pressed too early (1 fresh, 0 gone), and when the core last said "not yet" (run seconds). */
   private arcNudge = 0;
   private notYetAt = -Infinity;
+  /** When (run seconds) an enemy will say "you again..." on this run; null if it won't (or already has). */
+  private youAgainAt: number | null = null;
   private irritated = false;
   private bumps = 0;
   private bumpLeft = 0;
@@ -694,6 +720,7 @@ export class GameScene extends Phaser.Scene {
     this.abilityCooldown = this.phaseLeft = this.braceLeft = 0;
     this.charmLeft = this.gulp = this.reticleAlpha = this.arcFade = this.arcNudge = 0;
     this.notYetAt = -Infinity;
+    this.youAgainAt = resume && Math.random() < YOU_AGAIN_CHANCE ? Phaser.Math.FloatBetween(YOU_AGAIN_FROM, YOU_AGAIN_TO) : null;
     setPauseMusic(false);
     setHum(true);
     this.physics.resume();
@@ -941,6 +968,7 @@ export class GameScene extends Phaser.Scene {
     this.angerOverlay.setPosition(this.player.x, this.player.y).setAlpha(ANGER_RED * this.anger * this.player.alpha);
 
     this.ui.updateHud(this.hudState());
+    this.youAgain();
     this.updateThoughts(dt);
     this.followGrid(dt);
   }
@@ -976,6 +1004,25 @@ export class GameScene extends Phaser.Scene {
     t.text.setText(words).setVisible(true);
     const colour = opts.shake ? '#fda4af' : '#cbd5e1';
     if (t.colour !== colour) t.text.setColor((t.colour = colour));
+  }
+
+  /** On a run started with the death screen's "resume", once its moment comes: the nearest enemy close to the core knows it. Waits until one is close. */
+  private youAgain() {
+    if (this.youAgainAt === null || this.elapsed < this.youAgainAt || this.lulling) return;
+    let near: Sprite | null = null;
+    let best = YOU_AGAIN_NEAR * YOU_AGAIN_NEAR;
+    for (const obj of this.enemies.getChildren()) {
+      const e = obj as Sprite;
+      if (!e.active || e.getData('charmed')) continue;
+      const d = Phaser.Math.Distance.Squared(e.x, e.y, this.player.x, this.player.y);
+      if (d < best) {
+        best = d;
+        near = e;
+      }
+    }
+    if (!near) return;
+    this.youAgainAt = null;
+    this.think(near, Phaser.Utils.Array.GetRandom([...YOU_AGAIN_WORDS]), { critical: true, seconds: YOU_AGAIN_SECONDS });
   }
 
   /** Sprites are reused: a new seed or enemy must not inherit the last one's thought. */

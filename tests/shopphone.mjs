@@ -1,8 +1,9 @@
 import { open } from './cdp.mjs';
 // --- Phone: the shop fits, words and all, clear of the corner buttons.
-const [out, w, h] = [process.argv[2], +process.argv[3], +process.argv[4]];
+// A port of its own per size (5th argument): back to back on one port, the second run could find the first's browser still closing.
+const [out, w, h, port] = [process.argv[2], +process.argv[3], +process.argv[4], +(process.argv[5] || 9371)];
 {
-  const p = await open({ out, port: 9371, url: 'http://127.0.0.1:5173/?fullres', width: w, height: h, dsf: 1, mobile: true, touch: true });
+  const p = await open({ out, port, url: 'http://127.0.0.1:5173/?fullres', width: w, height: h, dsf: 1, mobile: true, touch: true });
   const { evaluate, shot, check, sleep, G, U } = p;
   await evaluate(`(() => { const s = ${G}; s.traits = { hard: 0, calm: 2, rage: 0 }; s.lastTrait = 'calm'; s.endTutorial('absorbed'); s.traits = { hard: 0, calm: 2, rage: 0 }; s.lastTrait = 'calm';
     s.spawnTimer = 1e9; s.fireCooldown = 1e9; s.rescued = true; s.purse = 30; return true; })()`);

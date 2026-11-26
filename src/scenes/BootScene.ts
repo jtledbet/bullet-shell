@@ -25,9 +25,7 @@ export class BootScene extends Phaser.Scene {
   }
 
   create() {
-    const g = this.make.graphics({}, false);
     // Sizes below are world units; everything is drawn S times larger (see TEX_SCALE).
-    const tex = (key: string, size: number) => g.generateTexture(key, size * S, size * S).clear();
 
     // The core: a plain white orb with a soft edge. It takes its colour from what it does.
     this.glow('player', 32, [
@@ -85,13 +83,10 @@ export class BootScene extends Phaser.Scene {
       [1, 'rgba(255,255,255,0)'],
     ]);
 
-    const gem = [[8, 2], [14, 8], [8, 14], [2, 8]].map(([x, y]) => new Phaser.Math.Vector2(x * S, y * S));
-    g.fillStyle(0x4ade80).fillPoints(gem, true);
-    tex('gem', 16);
+    this.gem();
 
     this.icons();
 
-    g.destroy();
     this.scene.start('game');
   }
 
@@ -282,6 +277,35 @@ export class BootScene extends Phaser.Scene {
       paint(ctx);
       canvas.refresh();
     }
+  }
+
+  /**
+   * A gem: a small green cube seen from above one corner, on a faint green glow (Max, 2026-11-25:
+   * "3d green squares. nothing fancy. maybe a faint glow"). Drawn once here, the same size as before,
+   * so it costs nothing more in play.
+   */
+  private gem() {
+    const px = 16 * S;
+    const canvas = this.textures.createCanvas('gem', px, px)!;
+    const ctx = canvas.getContext();
+    const halo = ctx.createRadialGradient(px / 2, px / 2, 0, px / 2, px / 2, px / 2);
+    halo.addColorStop(0, 'rgba(74,222,128,0.6)');
+    halo.addColorStop(0.6, 'rgba(74,222,128,0.25)');
+    halo.addColorStop(1, 'rgba(74,222,128,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, px, px);
+    const face = (colour: string, pts: [number, number][]) => {
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * S, y * S) : ctx.moveTo(x * S, y * S)));
+      ctx.closePath();
+      ctx.fill();
+    };
+    // World units, 16 across: the lit top, the left side, the shaded right side.
+    face('#86efac', [[8, 3], [13, 5.5], [8, 8], [3, 5.5]]);
+    face('#4ade80', [[3, 5.5], [8, 8], [8, 13.5], [3, 11]]);
+    face('#16a34a', [[8, 8], [13, 5.5], [13, 11], [8, 13.5]]);
+    canvas.refresh();
   }
 
   /** A soft round glow (radial gradient), `size` world units across. */
