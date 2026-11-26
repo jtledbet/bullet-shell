@@ -67,6 +67,26 @@ const run = async (plain) => {
   const sizes = kinds.ripples;
   check(`${tag} sizes: shot < flare < burst < screen clear`, sizes.shot.strength < sizes.flare.strength && sizes.flare.strength < sizes.burst.strength && sizes.burst.strength < sizes.clear.strength, sizes);
 
+  // ---- The class powers (Max, 2026-11-26: brace and phase "definitely get one"): each its own ring, in its own colour.
+  const power = async (trait) => {
+    await evaluate(`(() => { const s = ${G}; s.grid.clear(); s.traits = { hard: 0, calm: 0, rage: 0 }; s.traits.${trait} = 3; s.lastTrait = '${trait}'; s.abilityCooldown = 0; s.phaseLeft = s.braceLeft = 0; s.useAbility(); return true; })()`);
+    return evaluate(`(() => { const s = ${G}, r = s.grid.rings[s.grid.rings.length - 1]; return r ? { kind: r.kind, follows: r.follow === s.player, from: Math.round(r.from), life: r.life, braceLeft: s.braceLeft, reach: Math.round(s.charmRadius()), dx: Math.round(r.x - s.player.x), dy: Math.round(r.y - s.player.y), rings: s.grid.rings.length } : null; })()`);
+  };
+  const colours = { rage: 0xf43f5e, calm: 0x7dd3fc, hard: 0x94a3b8 };
+  let pw = await power('hard');
+  check(`${tag} brace: a ring held around the core, moving with it, for as long as the brace`, pw && pw.kind === 'brace' && pw.follows && pw.braceLeft > 0 && pw.life === pw.braceLeft && pw.dx === 0 && pw.dy === 0, pw);
+  const followed = await evaluate(`(() => { const s = ${G}; s.player.x += 100; s.followGrid(0); const r = s.grid.rings[0]; const out = { dx: Math.round(r.x - s.player.x), dy: Math.round(r.y - s.player.y) }; s.player.x -= 100; s.followGrid(0); return out; })()`);
+  check(`${tag} brace: its ring stays on the core as the core moves`, followed.dx === 0 && followed.dy === 0, followed);
+  pw = await power('calm');
+  check(`${tag} phase: a ring closing in on the core from the charm's reach, moving with it`, pw && pw.kind === 'phase' && pw.follows && pw.from === pw.reach && pw.dx === 0, pw);
+  pw = await power('rage');
+  check(`${tag} rage's burst: its ring out from the core`, pw && pw.kind === 'burst' && !pw.follows && pw.dx === 0, pw);
+  const lights = { burst: sizes.burst.light, phase: sizes.phase.light, brace: sizes.brace.light, flare: sizes.flare.light, clear: sizes.clear.light, shot: sizes.shot.light };
+  check(`${tag} the powers light in their own colours (rage red, phase blue, brace steel); the explosives don't light`,
+    lights.burst === colours.rage && lights.phase === colours.calm && lights.brace === colours.hard && lights.flare === undefined && lights.clear === undefined && lights.shot === undefined, lights);
+  // Rage's ring outlasts the wait below (about 4 s); clear it so the checks after start from rest, as before.
+  await evaluate(`(() => { const s = ${G}; s.grid.clear(); s.gridKick = 0; s.phaseLeft = s.braceLeft = 0; return true; })()`);
+
   // Let the blasts' own flashes and glows play out, then hold still again.
   await evaluate(`${G}.scene.resume()`);
   await sleep(2500);
@@ -94,6 +114,21 @@ const run = async (plain) => {
   check(`${tag} once it fades, the ring is gone and the line is back`, settled.rings === 0 && hasLine(settled.line) && near(settled.cell, FIELD), { ...settled, line: reds(settled.line) });
   sh = await shown();
   check(`${tag} and the plain lines are back in place of the shader`, sh.view === 'Graphics' && sh.lines && !sh.shader, sh);
+
+  // ---- A power's ring lights the line it crosses in its colour (rage's red here, its front right on the spot); an explosive's doesn't.
+  const rgb = (r) => r.map((c) => `${c.r},${c.g},${c.b}`).join(' ');
+  const reddish = (c) => c.r > 90 && c.r > c.g + 40;
+  const front = async (kind) => {
+    await evaluate(`(() => { const s = ${G}; s.grid.clear(); s.gridKick = 0; s.grid.ripple(${spot.X} + 100, ${spot.Y}, '${kind}'); s.grid.rings[0].age = 100 / 320; s.followGrid(0); return true; })()`);
+    await sleep(200);
+    return row(spot.line);
+  };
+  const lit = await front('burst');
+  await shot('lit.png');
+  check(`${tag} rage's ring lights the line it crosses red`, lit.some(reddish), { lit: rgb(lit) });
+  const unlit = await front('clear');
+  check(`${tag} the screen clear's ring bends the line but doesn't light it`, !unlit.some(reddish) && unlit.some((c) => near(c, LINE)), { unlit: rgb(unlit) });
+  await evaluate(`(() => { const s = ${G}; s.grid.clear(); s.followGrid(0); return true; })()`);
 
   // ---- No more than MAX_RINGS at once: the oldest goes.
   const capped = await evaluate(`(() => { const s = ${G}; s.grid.clear(); for (let i = 0; i < 12; i++) s.grid.ripple(s.player.x + i, s.player.y, 'shot'); return { n: s.grid.rings.length, first: Math.round(s.grid.rings[0].x - s.player.x) }; })()`);

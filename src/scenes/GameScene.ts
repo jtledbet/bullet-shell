@@ -2082,7 +2082,7 @@ export class GameScene extends Phaser.Scene {
       const b = obj as Sprite;
       if (b.active && Phaser.Math.Distance.Between(p.x, p.y, b.x, b.y) <= radius) b.disableBody(true, true);
     }
-    // The background jolts, as with a shotgun blast, and a wave rolls out from you.
+    // The background jolts, as with a shotgun blast, and a wave in rage's red rolls out from you.
     this.gridKick = BLAST_KICK_MS / 1000;
     this.ripple(p.x, p.y, 'burst');
     const colour = TRAIT_COLOURS.rage;
@@ -2417,9 +2417,13 @@ export class GameScene extends Phaser.Scene {
       this.phaseLeft = this.powerFull = this.phaseSeconds();
       this.lastAbility = 'phase';
       this.loseEnemies();
+      // A wave in its colour closes in on the core from the charm's reach (Max: "they definitely get one").
+      this.grid.ripple(this.player.x, this.player.y, 'phase', { follow: this.player, from: this.charmRadius() });
     } else if (t === 'hard') {
       this.braceLeft = this.powerFull = this.braceSeconds();
       this.lastAbility = 'brace';
+      // A wave in its colour holds still around the core while the brace lasts.
+      this.grid.ripple(this.player.x, this.player.y, 'brace', { follow: this.player, life: this.braceLeft });
     } else {
       this.burst();
       this.lastAbility = 'burst';
