@@ -17,6 +17,8 @@ interface Save {
   labels: boolean;
   /** Stars behind the run instead of the grid (Max, 2026-11-25). */
   stars: boolean;
+  /** Whether this device has seen the first, full bullet time (Max, 2026-11-26). */
+  bulletSeen: boolean;
   best: BestRun | null;
   /** Developer extras on this device (turned on with `?dev` in the URL), and the auto shotgun among them. */
   dev: boolean;
@@ -37,13 +39,14 @@ function read(): Save {
       muted: parsed?.muted === true,
       labels: parsed?.labels === true,
       stars: parsed?.stars === true,
+      bulletSeen: parsed?.bulletSeen === true,
       best: validBest(parsed?.best),
       dev: parsed?.dev === true,
       devShotgun: parsed?.devShotgun === true,
       devFlare: parsed?.devFlare === true,
     };
   } catch {
-    return { muted: false, labels: false, stars: false, best: null, dev: false, devShotgun: false, devFlare: false };
+    return { muted: false, labels: false, stars: false, bulletSeen: false, best: null, dev: false, devShotgun: false, devFlare: false };
   }
 }
 
@@ -72,6 +75,13 @@ export function setLabels(on: boolean) {
 }
 
 export const starsOn = () => save.stars;
+
+export const bulletSeen = () => save.bulletSeen;
+
+export function setBulletSeen(seen: boolean) {
+  save.bulletSeen = seen;
+  write();
+}
 
 export function setStars(on: boolean) {
   save.stars = on;

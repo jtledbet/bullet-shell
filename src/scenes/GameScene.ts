@@ -6,7 +6,7 @@ import { Face } from '../face';
 import { sfx } from '../audio';
 import { pixelRatio, TEX_SCALE } from '../display';
 import { lullHum, restHum, setDanger, setHum, setPauseMusic } from '../music';
-import { bestRun, devFlareOn, devShotgunOn, labelsOn, recordRun, setDev, setLabels, starsOn } from '../storage';
+import { bestRun, bulletSeen, devFlareOn, devShotgunOn, labelsOn, recordRun, setBulletSeen, setDev, setLabels, starsOn } from '../storage';
 import { CORE_COLOURS, CORE_WHITE, POWER_NAMES, TRAIT_COLOURS, type Trait } from '../traits';
 import { baseStats, rollUpgrades, type Stats } from '../upgrades';
 import { priceOf, rerollPrice, rollShop, SHOP_OFFERS, type ShopItem } from '../shop';
@@ -85,18 +85,22 @@ export const YOU_AGAIN_WORDS = [
   'أنت مجددًا...',
 ] as const;
 /**
- * Bullet time (Max, 2026-11-25): once a run, the first blast after BULLET_TIME_AFTER seconds of play
- * cuts the camera in close, leaning toward the blast, and slows the world while its wave rolls
- * through the grid, then eases back. A surprise, so once only, and on the grid only (not with stars).
+ * Bullet time (Max, 2026-11-26: "i want it to happen all the time, but the FIRST time it happens
+ * should pay special attention to it"). Every blast slows the world while its wave rolls through the
+ * grid. The first explosive this device ever shows gets the full cut: a fifth speed, the camera in
+ * close and leaning toward it. Later explosives get a lighter, shorter one; a shotgun hit, the barest
+ * hitch. Grid only. With `?dev` the device forgets the first one on each load, to try it again.
  */
-const BULLET_TIME_AFTER = 180;
-/** Real seconds all told, the last BULLET_TIME_EASE of them easing back. */
-const BULLET_TIME_SECONDS = 1.6;
-const BULLET_TIME_EASE = 0.5;
-const BULLET_TIME_SPEED = 0.2;
-const BULLET_TIME_ZOOM = 1.5;
-/** How far the camera leans toward the blast: 0 not at all, 1 centred on it. */
-const BULLET_TIME_LEAN = 0.6;
+const BULLET_TIMES = {
+  first: { seconds: 1.6, ease: 0.5, speed: 0.2, zoom: 1.5, lean: 0.6 },
+  blast: { seconds: 0.5, ease: 0.25, speed: 0.55, zoom: 1.06, lean: 0.1 },
+  shot: { seconds: 0.12, ease: 0.08, speed: 0.75, zoom: 1, lean: 0 },
+} as const;
+type BulletKind = keyof typeof BULLET_TIMES;
+/** A lighter one never cuts short a stronger one still running. */
+const BULLET_RANK: Record<BulletKind, number> = { shot: 0, blast: 1, first: 2 };
+const DEV_FRESH_BULLET = new URLSearchParams(window.location.search).has('dev');
+let bulletForgotten = false;
 /** A gem announces itself with a quick spin as it lands (Max, 2026-11-25: "just a ping"). */
 const GEM_SPIN_SECONDS = 0.45;
 const GEM_SPIN_TURNS = 2;
@@ -551,6 +555,8 @@ export interface ShopView {
   offers: ((ShopItem & { price: number }) | null)[];
   /** What the next reroll costs. */
   reroll: number;
+  /** The tint the gems in the world wear now, for the one beside the purse. */
+  gemTint: number;
 }
 
 /** What the shop screen can ask for. `buy` and `reroll` return whether it happened. */
@@ -692,8 +698,8 @@ export class GameScene extends Phaser.Scene {
   private stars!: Phaser.GameObjects.Graphics;
   private readonly starfield = new Starfield();
   private space = false;
-  /** Bullet time: from when (run seconds) a blast sets it off (null once it has, this run), real seconds left, where, and the camera's extra zoom. */
-  private bulletTimeAt: number | null = null;
+  /** Bullet time: which kind is running, real seconds left, where, and the camera's extra zoom. */
+  private bulletKind: BulletKind = 'blast';
   private bulletLeft = 0;
   private bulletAt = { x: 0, y: 0 };
   private bulletZoom = 1;
@@ -761,7 +767,10 @@ export class GameScene extends Phaser.Scene {
     this.abilityCooldown = this.phaseLeft = this.braceLeft = 0;
     this.charmLeft = this.gulp = this.reticleAlpha = this.arcFade = this.arcNudge = 0;
     this.notYetAt = -Infinity;
-    this.bulletTimeAt = BULLET_TIME_AFTER;
+    if (DEV_FRESH_BULLET && !bulletForgotten) {
+      bulletForgotten = true;
+      setBulletSeen(false);
+    }
     this.gemColour = GEM_GREEN;
     this.youAgainAt = resume && Math.random() < YOU_AGAIN_CHANCE ? Phaser.Math.FloatBetween(YOU_AGAIN_FROM, YOU_AGAIN_TO) : null;
     setPauseMusic(false);
@@ -2634,15 +2643,20 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  /** A blast's wave through the grid. The first one BULLET_TIME_AFTER seconds into a run sets off bullet time. */
+  /** A blast's wave through the grid, and its bullet time: the full one the first time this device sees one, then lighter. */
   private ripple(x: number, y: number, kind: RippleKind) {
     this.grid.ripple(x, y, kind);
-    if (this.tutorial || this.space || !this.grid.waves || this.bulletTimeAt === null || this.elapsed < this.bulletTimeAt) return;
-    this.bulletTimeAt = null;
-    // Its ring is at least as strong as rage's burst, so a shotgun hit's small one shows too.
-    const ring = this.grid.rings[this.grid.rings.length - 1];
-    if (ring) ring.strength = Math.max(ring.strength, RIPPLES.burst.strength);
-    this.bulletLeft = BULLET_TIME_SECONDS;
+    if (this.tutorial || this.space || !this.grid.waves) return;
+    const bt: BulletKind = kind === 'shot' ? 'shot' : bulletSeen() ? 'blast' : 'first';
+    if (this.bulletLeft > 0 && BULLET_RANK[bt] < BULLET_RANK[this.bulletKind]) return;
+    if (bt === 'first') {
+      setBulletSeen(true);
+      // Its ring is at least as strong as rage's burst, so the wave shows well.
+      const ring = this.grid.rings[this.grid.rings.length - 1];
+      if (ring) ring.strength = Math.max(ring.strength, RIPPLES.burst.strength);
+    }
+    this.bulletKind = bt;
+    this.bulletLeft = BULLET_TIMES[bt].seconds;
     this.bulletAt = { x, y };
   }
 
@@ -2653,15 +2667,16 @@ export class GameScene extends Phaser.Scene {
   private bulletTime(real: number) {
     if (this.bulletLeft <= 0) return 1;
     this.bulletLeft = Math.max(0, this.bulletLeft - real);
-    // 1 through the slow part, easing to 0 over the last BULLET_TIME_EASE seconds.
-    const k = Math.min(1, this.bulletLeft / BULLET_TIME_EASE);
+    const p = BULLET_TIMES[this.bulletKind];
+    // 1 through the slow part, easing to 0 over its last `ease` seconds.
+    const k = Math.min(1, this.bulletLeft / p.ease);
     const ease = k * k * (3 - 2 * k);
-    const speed = Phaser.Math.Linear(1, BULLET_TIME_SPEED, ease);
+    const speed = Phaser.Math.Linear(1, p.speed, ease);
     this.physics.world.timeScale = 1 / speed;
     this.time.timeScale = speed;
     this.tweens.timeScale = speed;
-    this.bulletZoom = 1 + (BULLET_TIME_ZOOM - 1) * ease;
-    const lean = BULLET_TIME_LEAN * ease;
+    this.bulletZoom = 1 + (p.zoom - 1) * ease;
+    const lean = p.lean * ease;
     this.cameras.main.setFollowOffset((this.player.x - this.bulletAt.x) * lean, (this.player.y - this.bulletAt.y) * lean);
     return speed;
   }
@@ -2732,6 +2747,7 @@ export class GameScene extends Phaser.Scene {
       gems: this.purse,
       offers: this.offers.map((o) => o && { ...o, price: priceOf(o, this.shops) }),
       reroll: rerollPrice(this.shops, this.rerolls),
+      gemTint: gemTint(this.gemColour),
     };
   }
 

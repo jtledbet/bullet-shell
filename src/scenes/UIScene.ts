@@ -16,6 +16,12 @@ const PAD = 32; // clears rounded corners and notches in landscape
 /** Minimap: its radius on screen, and how far into the world its rim reaches. */
 const MAP_R = 44;
 const MAP_RANGE = 1400;
+/**
+ * The gem beside the purse in the shop, the same one that lies in the world, turning (Max, 2026-11-26:
+ * "a gem just like the one on the map... to tie it to the item"): its size, and one turn in this many ms.
+ */
+const PURSE_GEM = 22;
+const PURSE_GEM_TURN_MS = 1400;
 /** Gem radar: how far in from the screen edge the arrow sits, its size, and how strongly it shows. */
 const RADAR_INSET = 22;
 const RADAR_SIZE = 9;
@@ -158,6 +164,8 @@ export class UIScene extends Phaser.Scene {
   private vitals!: Phaser.GameObjects.Text;
   private fpsText!: Phaser.GameObjects.Text;
   private fpsAt = 0;
+  /** Gems on screen that turn (the shop's, beside the purse). */
+  private spinners: Phaser.GameObjects.Image[] = [];
   /** Whether the HUD (bars, info line, minimap, gem radar) is showing; off during the tutorial. */
   private hudShown = false;
   private hint?: Phaser.GameObjects.Text;
@@ -309,6 +317,12 @@ export class UIScene extends Phaser.Scene {
 
   update(_time: number, delta: number) {
     if (this.hint && this.sticks?.touched) this.dismissHint();
+    // The shop's gem turns, like a coin seen edge-on; ones whose menu has closed drop out.
+    if (this.spinners.length) {
+      this.spinners = this.spinners.filter((g) => g.active);
+      const turn = Math.abs(Math.cos((Math.PI * this.time.now) / PURSE_GEM_TURN_MS));
+      for (const g of this.spinners) g.scaleX = g.scaleY * turn;
+    }
     // The pause menu's stars drift.
     if (this.stars?.active) {
       this.starTravel += (delta / 1000) * STAR_TRAVEL;
@@ -653,7 +667,10 @@ export class UIScene extends Phaser.Scene {
     });
     // Underneath: what you have, a reroll, and the next wave.
     const by = top + cardH + 40;
-    items.push(this.label(w / 2 - span / 2, by, `${v.gems} gems`, { fontSize: '20px', fontStyle: 'bold', color: '#4ade80' }).setOrigin(0, 0.5));
+    const purse = this.label(w / 2 - span / 2, by, `${v.gems} gems`, { fontSize: '20px', fontStyle: 'bold', color: '#4ade80' }).setOrigin(0, 0.5);
+    const gem = this.add.image(purse.x + purse.width + 8 + PURSE_GEM / 2, by, 'gem').setDisplaySize(PURSE_GEM, PURSE_GEM).setTint(v.gemTint);
+    this.spinners.push(gem);
+    items.push(purse, gem);
     const canReroll = v.gems >= v.reroll;
     items.push(
       ...this.menuButton(`reroll · ${v.reroll} gems`, by, () => {

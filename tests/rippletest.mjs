@@ -44,6 +44,8 @@ const run = async (plain) => {
   }
 
   const kinds = await evaluate(`import('/src/wavegrid.ts').then(m => ({ ripples: m.RIPPLES, max: m.MAX_RINGS }))`);
+  // The first bullet time a device sees strengthens its ring; that's showtest's. Here each kind keeps its own.
+  await evaluate(`import('/src/storage.ts').then(m => { m.setBulletSeen(true); return true; })`);
   const shown = () => evaluate(`({ view: ${G}.grid.view.type, lines: ${G}.grid.lines.visible, shader: ${G}.grid.shader.visible, waves: ${G}.grid.waves })`);
   let sh = await shown();
   check(`${tag} at rest: the plain lines, the shader off (it costs nothing)`, sh.waves && sh.view === 'Graphics' && sh.lines && !sh.shader, sh);

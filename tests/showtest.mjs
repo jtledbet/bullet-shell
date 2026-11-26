@@ -1,6 +1,7 @@
-// Three looks from Max (2026-11-25): gems spin as they land and wear the core's class colour; the pause
-// menu's background option (the grid, or stars behind the run); and bullet time, once a run, on the first
-// blast three minutes in: the world slows, the camera cuts in, then it all eases back.
+// Looks from Max (2026-11-25 and 26): gems spin as they land and wear the core's class colour, and the
+// shop shows the same gem turning beside the purse; the pause menu's background option (the grid, or stars
+// behind the run); and bullet time: every blast slows the world a little, the first one a device ever sees
+// gets the full cut (the camera in close, leaning toward it), and a shotgun hit, the barest hitch.
 import { open } from './cdp.mjs';
 
 const t = await open({ out: process.argv[2], port: 9385, url: 'http://127.0.0.1:5173/?fullres', width: 844, height: 390, dsf: 2 });
@@ -32,33 +33,53 @@ const blue = await evaluate(`(() => { const s = ${G}; const g = s.gems.getChildr
 check('calm leads: every gem, old and new, wears its blue', blue.colour === 0x7dd3fc && blue.same === 1, blue);
 await shot('gems.png');
 
-// ---- Bullet time: not before three minutes; then the first blast slows the world and the camera cuts in.
-const bt = () => evaluate(`(() => { const s = ${G}, c = s.cameras.main; return { left: +s.bulletLeft.toFixed(2), at: s.bulletTimeAt, physics: +s.physics.world.timeScale.toFixed(2), timers: +s.time.timeScale.toFixed(2), zoomUp: +(c.zoom / (s.baseZoom * s.zoomFactor)).toFixed(2), lean: Math.round(Math.hypot(c.followOffset.x, c.followOffset.y)), ring: s.grid.rings.length ? s.grid.rings[s.grid.rings.length - 1].strength : null }; })()`);
-await evaluate(`(() => { const s = ${G}; s.grid.clear(); s.elapsed = 170; s.blastImpact(1, s.player.x + 90, s.player.y); s.hitStop = 0; s.physics.resume(); return true; })()`);
-await sleep(100);
-let b = await bt();
-check('a blast before three minutes: no bullet time', b.left === 0 && b.at === 180 && b.physics === 1, b);
-await sleep(1500);
-await evaluate(`(() => { const s = ${G}; s.grid.clear(); s.elapsed = 181; s.impactBlast = -1; s.blastImpact(2, s.player.x + 120, s.player.y - 40); s.hitStop = 0; s.physics.resume(); return true; })()`);
-await sleep(150);
-b = await bt();
-check('the first blast after three minutes (a shotgun hit here): the world slows to a fifth, the camera cuts in and leans toward it', b.left > 0.5 && b.at === null && b.physics >= 4.5 && b.timers <= 0.25 && b.zoomUp >= 1.4 && b.lean > 30, b);
-check('its ring is as big as rage\'s burst, so it shows', b.ring >= 10, b);
-await shot('bullettime.png');
+// ---- The shop: beside the purse, the gem as it lies in the world, in its colour, turning (Max, 2026-11-26).
+const worldTint = await evaluate(`${gem}.tintTopLeft`);
+await evaluate(`(() => { ${G}.openShop(); return true; })()`);
+await sleep(500);
+const purseGem = () => evaluate(`(() => { const u = ${U}, s = ${G}, l = u.menu.list, g = l.find(o => o.type === 'Image' && o.texture.key === 'gem'); if (!g) return null; const t = l.find(o => o.type === 'Text' && o.text === s.purse + ' gems' && Math.abs(o.y - g.y) < 2); return { tint: g.tintTopLeft, turn: +(g.scaleX / g.scaleY).toFixed(2), right: !!t && g.x > t.x + t.width }; })()`);
+const pg = [await purseGem()];
+await sleep(350);
+pg.push(await purseGem());
+check('the shop: the gem beside the purse, in the gems\' colour, turning', !!pg[0] && pg[0].right && pg[0].tint === worldTint && pg[0].turn !== pg[1].turn, { pg, worldTint });
+await shot('shop-gem.png');
+await evaluate(`(() => { const u = ${U}, l = u.menu.list, t = l.find(o => o.type === 'Text' && o.text === 'next wave'), f = u.focusables.find(f => f.target.x === t.x && f.target.y === t.y); f.press(); return true; })()`);
+await sleep(300);
+check('and it goes with the shop', (await evaluate(`${U}.spinners.length`)) === 0 && !(await evaluate(`!!${U}.menu`)));
+
+// ---- Bullet time (Max, 2026-11-26): "i want it to happen all the time, but the FIRST time it happens should
+// pay special attention to it." A shotgun hit gets the barest hitch.
+const bt = () => evaluate(`(() => { const s = ${G}, c = s.cameras.main; return { kind: s.bulletKind, left: +s.bulletLeft.toFixed(2), physics: +s.physics.world.timeScale.toFixed(2), timers: +s.time.timeScale.toFixed(2), zoomUp: +(c.zoom / (s.baseZoom * s.zoomFactor)).toFixed(2), lean: Math.round(Math.hypot(c.followOffset.x, c.followOffset.y)) }; })()`);
+// Its first moment, read in the same breath as the blast: the headless frames are slow, and a shot's hitch is short.
+const peak = (blast) => evaluate(`(() => { const s = ${G}, c = s.cameras.main; s.grid.clear(); ${blast}; s.hitStop = 0; s.physics.resume(); s.bulletTime(0); return { kind: s.bulletKind, left: +s.bulletLeft.toFixed(2), physics: +s.physics.world.timeScale.toFixed(2), timers: +s.time.timeScale.toFixed(2), zoom: +s.bulletZoom.toFixed(2), lean: Math.round(Math.hypot(c.followOffset.x, c.followOffset.y)), ring: s.grid.rings.length ? s.grid.rings[s.grid.rings.length - 1].strength : null }; })()`);
+const seen = () => evaluate(`import('/src/storage.ts').then(m => m.bulletSeen())`);
 // Its clock is real seconds, but this browser's frames are slow and Phaser caps each one's step: wait for it to end.
-for (let i = 0; i < 80 && (await evaluate(`${G}.bulletLeft`)) > 0; i++) await sleep(250);
-await sleep(200);
+const settle = async () => { for (let i = 0; i < 80 && (await evaluate(`${G}.bulletLeft`)) > 0; i++) await sleep(250); await sleep(200); };
+const shotHit = `s.impactBlast = -1; s.blastImpact(2, s.player.x + 90, s.player.y)`;
+const flare = `s.burstFlare({ active: true, x: s.player.x + 150, y: s.player.y - 40, disableBody() {} })`;
+await evaluate(`import('/src/storage.ts').then(m => { m.setBulletSeen(false); return true; })`);
+let b = await peak(shotHit);
+check('a shotgun hit: the barest hitch, no cut-in', b.kind === 'shot' && b.left > 0 && b.left <= 0.12 && b.physics > 1.2 && b.physics < 1.5 && b.zoom === 1 && b.lean === 0, b);
+check('and it is not the first one', (await seen()) === false);
+await settle();
+b = await peak(flare);
+check('the first blast this device sees: a fifth speed, the camera cuts in and leans toward it', b.kind === 'first' && b.left > 1.5 && b.physics >= 4.5 && b.timers <= 0.25 && b.zoom >= 1.45 && b.lean > 30, b);
+check('its ring is as big as rage\'s burst, and the device remembers it', b.ring >= 10 && (await seen()) === true, b);
+await sleep(150);
+const close = await bt();
+check('the camera is in close', close.zoomUp >= 1.4, close);
+await shot('bullettime.png');
+b = await peak(shotHit);
+check('a shotgun hit during it does not cut it short', b.kind === 'first' && b.left > 0.5, b);
+await settle();
 b = await bt();
 check('then it eases back: normal speed, normal framing', b.left === 0 && b.physics === 1 && b.timers === 1 && b.zoomUp === 1 && b.lean === 0, b);
-await evaluate(`(() => { const s = ${G}; s.elapsed = 300; s.burst(); return true; })()`);
-await sleep(150);
-b = await bt();
-check('once a run: the next blast is just a blast', b.left === 0 && b.physics === 1, b);
+b = await peak(flare);
+check('every blast after: a lighter, shorter slow-down', b.kind === 'blast' && b.left > 0.3 && b.left <= 0.5 && b.physics > 1.5 && b.physics < 2 && b.zoom <= 1.1 && b.lean < 30, b);
+await settle();
 
-// Game over in the middle of it: everything back to normal speed.
-await evaluate(`(() => { const s = ${G}; s.bulletTimeAt = 0; s.burst(); return true; })()`);
-await sleep(100);
-const mid = await bt();
+// Game over in the middle of one: everything back to normal at once.
+const mid = await peak(flare);
 await evaluate(`${G}.gameOver()`);
 await sleep(300);
 b = await bt();
@@ -85,7 +106,7 @@ await sleep(400);
 l = await look();
 check('the run: black space and stars, no grid', l.space && !l.lines && l.stars && l.black, l);
 await shot('stars.png');
-const ringsWithStars = await evaluate(`(() => { const s = ${G}; s.elapsed = 400; s.bulletTimeAt = 0; s.burst(); return { rings: s.grid.rings.length, left: s.bulletLeft }; })()`);
+const ringsWithStars = await evaluate(`(() => { const s = ${G}; s.burst(); return { rings: s.grid.rings.length, left: s.bulletLeft }; })()`);
 check('with stars: no waves and no bullet time', ringsWithStars.rings === 0 && ringsWithStars.left === 0, ringsWithStars);
 await evaluate(`${G}.scene.restart({})`);
 await sleep(1000);
@@ -99,4 +120,12 @@ await evaluate(`(() => { ${G}.setSpace(false); return import('/src/storage.ts').
 await sleep(200);
 l = await look();
 check('back to the grid: lines and navy again', !l.space && l.lines && !l.stars && !l.black, l);
+
+// `?dev`: the device forgets the first one on each load, so it can be seen again.
+await evaluate(`import('/src/storage.ts').then(m => { m.setBulletSeen(true); return true; })`);
+await evaluate(`(location.href = '/?fullres&dev', true)`);
+await sleep(1500);
+for (let i = 0; i < 40 && !(await evaluate(`typeof game !== 'undefined' && !!game.scene.getScene('GameScene')?.player`).catch(() => false)); i++) await sleep(250);
+await sleep(500);
+check('with ?dev the first one shows again on each load', (await seen()) === false);
 t.done();
