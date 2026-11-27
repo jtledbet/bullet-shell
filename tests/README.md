@@ -61,6 +61,7 @@ hold the game mid-check. `abilitytest` and `tiptest` clear that to check the car
 | `focustest` | Menus by mouse and keyboard: the pause menu opens with resume focused (the one teal button); WASD and the arrows move the focus; the mouse over a button moves it there; Enter presses it; a toggle keeps the focus; level-up cards thicken in their own colour, D moves along, Enter picks |
 | `flashtest` | A flare's flash stays easy on the eyes however strong the flare: one at a time (at most one every 0.4 s), half bright at most, no wider than 150 world px across the radius; a weak flare's glow still swells a little past its reach |
 | `whoamitest` | A charmed enemy now and then says "who am i?": on about one phase in five (a fixed roll), never twice within 30 s, one of those just charmed while the rest say "?", for 2.5 s, with labels off too |
+| `retaketest` | Phasing again while taking an enemy in keeps the take going, so it's drawn in rather than coming back hostile and shrunk beside the core (Duncan's "invisible" enemies) |
 
 Two more are tools, not checks: `perftest` (frame times and where the time goes) and
 `flareshot` (a screenshot of a flare bursting).

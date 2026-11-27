@@ -1694,6 +1694,9 @@ export class GameScene extends Phaser.Scene {
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
       if (!e.active) continue;
+      // One you've started taking in is yours: phasing again mustn't let it go. It used to drop the take
+      // but not the shrink, so it came back hostile beside you at a third its size (Duncan, 2026-11-26).
+      if ((e.getData('absorb') as number) > 0) continue;
       if (Phaser.Math.Distance.Between(e.x, e.y, this.player.x, this.player.y) < this.charmRadius()) {
         charmed.push(e);
         e.setData({ lost: CHARM_SECONDS + this.stats.charmLonger + Phaser.Math.FloatBetween(0, 0.6), charmed: true, absorb: 0, caught: 0, spreads: CHARM_SPREADS });
