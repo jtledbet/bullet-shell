@@ -768,7 +768,13 @@ export class GameScene extends Phaser.Scene {
   private nudges = 0;
   private outcome: Outcome | null = null;
   private powerFx!: Phaser.GameObjects.Graphics;
-  private charmFx!: Phaser.GameObjects.Graphics;
+  /**
+   * The soft blue ring round each charmed enemy: one image each, handed out afresh every frame.
+   * Redrawing them as shapes every frame cost more than everything else together once phase
+   * had packed a hundred or more round the core (Max, 2026-11-27: 34 fps).
+   */
+  private charmRings: Phaser.GameObjects.Image[] = [];
+  private ringsShown = 0;
   /** The core's blue outline while anything is charmed, and the longest charm still running (0 for none). */
   private charmEdge!: Phaser.GameObjects.Graphics;
   private charmLeft = 0;
@@ -890,7 +896,8 @@ export class GameScene extends Phaser.Scene {
     this.bankedAt = this.ghostBeat = 0;
     this.rescued = false;
     this.shield = 0;
-    this.charmFx = this.add.graphics().setDepth(4.2);
+    this.charmRings = [];
+    this.ringsShown = 0;
 
     this.player = this.physics.add.sprite(START, START, 'player').setDepth(10).setScale(SPRITE_SCALE);
     this.player.setCircle(13 * T, 3 * T, 3 * T);
@@ -1652,7 +1659,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private steerEnemies(dt: number) {
-    this.charmFx.clear();
+    const shown = this.ringsShown;
+    this.ringsShown = 0;
     this.charmLeft = 0;
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
@@ -1676,6 +1684,7 @@ export class GameScene extends Phaser.Scene {
         }
       } else this.steerChaser(e, dt, mood);
     }
+    for (let i = this.ringsShown; i < shown; i++) this.charmRings[i].setVisible(false);
   }
 
   /**
@@ -1754,8 +1763,15 @@ export class GameScene extends Phaser.Scene {
     }
     if (!taking && charmBlink(left)) e.setTintFill(0xffffff);
     else e.clearTint();
-    const r = 15 * (e.scaleX / SPRITE_SCALE);
-    this.charmFx.fillStyle(TRAIT_COLOURS.calm, 0.14 * e.alpha).fillCircle(e.x, e.y, r).lineStyle(1.5, TRAIT_COLOURS.calm, 0.75 * e.alpha).strokeCircle(e.x, e.y, r);
+    this.charmRing(e);
+  }
+
+  /** Puts the next free ring round a charmed enemy, at its size and as faded as it is. */
+  private charmRing(e: Sprite) {
+    let ring = this.charmRings[this.ringsShown];
+    if (!ring) this.charmRings.push((ring = this.add.image(0, 0, 'charm-ring').setDepth(4.2).setTint(TRAIT_COLOURS.calm)));
+    this.ringsShown++;
+    ring.setPosition(e.x, e.y).setScale(e.scaleX).setAlpha(e.alpha).setVisible(true);
   }
 
   /** Two enemies bump: if one is charmed and has it to give, the other catches it. */

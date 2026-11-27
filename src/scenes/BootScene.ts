@@ -62,6 +62,7 @@ export class BootScene extends Phaser.Scene {
     this.ember('enemy', EMBER);
     // A charmed enemy turns blue, like a ghost in Pac-Man that you can eat.
     this.ember('enemy-charmed', CHARMED);
+    this.charmRing();
     // A spark that drifts off the embers.
     this.glow('fleck', 4, [
       [0, 'rgba(255,236,170,1)'],
@@ -124,6 +125,25 @@ export class BootScene extends Phaser.Scene {
       ctx.arc(ex * S, 13 * S, 3.2 * S, 0, Math.PI * 2);
       ctx.fill();
     }
+    canvas.refresh();
+  }
+
+  /**
+   * The ring round a charmed enemy: a faint disc (radius 15) with a brighter rim 1.5 wide, the size
+   * the game used to draw it as shapes. White, so it takes the calm colour as a tint.
+   */
+  private charmRing() {
+    const px = 32 * S;
+    const c = px / 2;
+    const canvas = this.textures.createCanvas('charm-ring', px, px)!;
+    const ctx = canvas.getContext();
+    ctx.beginPath();
+    ctx.arc(c, c, 15 * S, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fill();
+    ctx.lineWidth = 1.5 * S;
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.stroke();
     canvas.refresh();
   }
 

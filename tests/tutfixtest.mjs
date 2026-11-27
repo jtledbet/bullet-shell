@@ -43,6 +43,8 @@ const texts = () => evaluate(`(${U}.menu?.list ?? []).filter(o => o.type === 'Te
 const allLower = (arr) => arr.every((t) => t === t.toLowerCase());
 const infos = [];
 await send('Runtime.enable'); await send('Page.enable');
+// The heads-up about flashes (once per device) holds the game until it's clicked: count it as seen, as cdp.mjs does.
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { const k = 'bullet-shell:save:v1'; const s = JSON.parse(localStorage.getItem(k) || '{}') || {}; s.warned = true; localStorage.setItem(k, JSON.stringify(s)); } catch {}` });
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
 await send('Page.navigate', { url: URL }); await sleep(4000);
 for (let i = 0; i < 60 && !(await evaluate(`!!window.game?.scene?.getScene?.('game')?.sys?.isActive()`)); i++) await sleep(250);

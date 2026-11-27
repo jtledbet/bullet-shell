@@ -81,3 +81,16 @@ Two more are tools, not checks: `perftest` (frame times and where the time goes)
 - After editing game code, restart the dev server before running a check that counts
   sounds (`tutfixtest`, `energytest`): hot reload leaves two copies of the sound module.
 - A fresh browser profile is used every run, so nothing is remembered between runs.
+
+## Frame rate
+
+`phaseperf` is not a check: it rebuilds Max's slow phase scene (2026-11-27: about 150 charmed
+enemies packed round the core, 150 red ones, at level 11) and prints the frame rate and the
+milliseconds each part of a frame takes, to compare before and after a change. `ANGLE=d3d11`
+draws on the graphics card (headless Chrome otherwise draws in software, which is far slower
+and not like a real device); `GEMS=540` adds gems on the ground; `EXPERIMENTS=1` also switches
+parts off one at a time to show what each costs; `PROFILE=1` adds the busiest functions.
+
+```bash
+ANGLE=d3d11 node tests/phaseperf.mjs "$(pwd -W)/tests/.out/phaseperf"
+```
