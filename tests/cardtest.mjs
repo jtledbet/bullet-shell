@@ -24,10 +24,10 @@ const READ = (U) => `(() => { const u = ${U}; const list = u.menu.list; const he
 // The big pause's thought, opened straight (the game held) with these choices.
 const THINK = (U, G, names) => `import('/src/upgrades.ts').then(m => { const u = ${U}, s = ${G}; s.frozen = true; s.physics.pause();
   const cards = ${JSON.stringify(names)}.map(n => m.UPGRADES.find(c => c.name === n));
-  u.showThink({ trait: 'calm', line: 'now what', picks: 1, roll: () => cards, core: () => ({ x: 0.5, y: 0.79, r: 0.04 }), pick: () => {}, done: () => {} }); return true; })`;
+  u.showThink({ trait: 'calm', picks: 1, roll: () => cards, core: () => ({ x: 0.5, y: 0.79, r: 0.04 }), pick: () => {}, done: () => {} }); return true; })`;
 // What the thought shows: each choice's bubble and words, and the badge on its top edge.
 const READ_THINK = (U) => `(() => { const t = ${U}.thought; const hex = (n) => n.toString(16).padStart(6, '0');
-  return { lineBottom: Math.round(t.line.getBounds().bottom), cards: t.bubbles.map(b => { const [arc, ...rest] = b.list; const texts = rest.filter(o => o.type === 'Text');
+  return { cards: t.bubbles.map(b => { const [arc, ...rest] = b.list; const texts = rest.filter(o => o.type === 'Text');
     const name = texts.find(o => o.style.fontStyle === 'bold'), desc = texts.find(o => o !== name); const ring = rest.find(o => o.type === 'Arc'), mark = rest.find(o => o.type === 'Image');
     return { name: name && name.text, stroke: hex(arc.strokeColor), desc: desc && desc.style.color.slice(1), badgeTop: Math.round(b.getBounds().top),
       ring: ring ? { onTop: Math.abs(ring.y + arc.radius) < 0.5, stroke: hex(ring.strokeColor), alpha: ring.strokeAlpha } : null,
@@ -63,7 +63,7 @@ const run = async (w, h, port, phone) => {
   const off = lv.cards.filter((c) => { const [tr, icon] = want[c.name] || []; const col = colours[tr];
     return !(c.stroke === col && c.desc === col && c.ring && c.ring.stroke === col && c.mark && c.mark.key === 'icon-' + icon && c.mark.tint === col); });
   check(`${tag} think: each choice in its tree's colour (bubble, line, badge, icon)`, lv.cards.length === 3 && off.length === 0, lv.cards);
-  check(`${tag} think: the badge sits on the bubble's top edge, clear of the core's line`, lv.cards.every((c) => c.ring && c.ring.onTop && c.badgeTop > lv.lineBottom), lv);
+  check(`${tag} think: the badge sits on the bubble's top edge, on screen`, lv.cards.every((c) => c.ring && c.ring.onTop && c.badgeTop >= 0), lv);
   await shot(`think${phone ? '-phone' : ''}.png`);
 
   if (!phone) {

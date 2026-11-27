@@ -2,21 +2,16 @@
 // card and no freeze, a pip each by the experience strip. At 3 banked, or 25 s after the first, once no power,
 // bullet time or pause is on, the core booms: every enemy not charmed is pushed away and stunned (no damage),
 // every enemy shot is gone, in the class's own way and colour, inside the flash limits. The world slows to 1/20,
-// dimmed lightly, the camera puts the core low, and a thought bubble rises from its head: the class's line and
-// three choices as bubbles in their trees' colours, one pick per banked level. Phone: tap shows a choice's words,
-// a tap on the one showing takes it. Desktop: hover or the keys show, a click or Enter takes. Then the world
-// comes back up to speed and the stunned stay so 1.5 s more.
+// dimmed lightly, the camera puts the core low, and a thought bubble rises from its head: three choices as
+// bubbles in their trees' colours and a dot per pick, nothing else (Max, 2026-11-27: no line, no words under them),
+// one pick per banked level. Phone: a tap picks a choice out, a tap on the one picked out takes it. Desktop: hover
+// or the keys pick out, a click or Enter takes. Then the world comes back up to speed and the stunned stay so 1.5 s more.
 import { open } from './cdp.mjs';
 
 const t = await open({ out: process.argv[2], port: 9397, url: 'http://127.0.0.1:5173/?fullres', width: 844, height: 390, mobile: true, touch: true });
 const { send, evaluate, sleep, check, shot, press, click, mouse, tap, G, U, uiPoint } = t;
 
-// The class's lines, as proposed (for Max's OK of the exact words), and the dim behind each class's bubble.
-const LINES = {
-  hard: ['now what', 'still standing. now what', "that should've hurt", 'lucky again. okay, next'],
-  calm: ['now what', 'where was i', 'they never see me leave', 'i have an idea'],
-  rage: ['now what', '$*%@', 'more', "who's next"],
-};
+// The dim behind each class's bubble.
 const DIM = { hard: 0x0f141c, calm: 0x06142a, rage: 0x1c0610 };
 const COLOURS = await evaluate(`import('/src/traits.ts').then(m => m.TRAIT_COLOURS)`);
 const CARD_PLAIN = 0x5eead4;
@@ -30,8 +25,8 @@ const waitFor = async (expr, ms = 3000) => {
 };
 const think = () => evaluate(`(() => { const s = ${G}, u = ${U}, th = s.thinking, t = u.thought;
   return { thinking: !!th, trait: th?.trait ?? null, open: !!th?.open, speed: th ? +th.speed.toFixed(3) : 1, ts: s.time.timeScale, tws: s.tweens.timeScale, phys: s.physics.world.isPaused,
-    banked: s.pendingLevels, level: s.level, hudBanked: s.hudState().banked, menu: !!u.menu, frozen: s.frozen, thought: !!t, done: t?.done ?? 0, picks: t?.spec.picks ?? 0, line: t?.line?.text ?? null,
-    focused: u.focused, tip: t?.tip?.text ?? null, choices: t?.choices.map(c => ({ name: c.name, tip: c.tip.toLowerCase(), trait: c.trait ?? null })) ?? [] }; })()`);
+    banked: s.pendingLevels, level: s.level, hudBanked: s.hudState().banked, menu: !!u.menu, frozen: s.frozen, thought: !!t, done: t?.done ?? 0, picks: t?.spec.picks ?? 0,
+    focused: u.focused, words: t?.cloud ? t.cloud.list.filter(o => o.type === 'Text').length : null, choices: t?.choices.map(c => ({ name: c.name, tip: c.tip.toLowerCase(), trait: c.trait ?? null })) ?? [] }; })()`);
 // The HUD's pips for banked levels: its circles of radius 3 on the line y = 13.
 const pips = () => evaluate(`(() => { const b = ${U}.hud.commandBuffer; let n = 0; for (let i = 0; i + 3 < b.length; i++) if (b[i] === 0 && b[i + 2] === 13 && b[i + 3] === 3) n++; return n; })()`);
 // A choice's middle, on screen.
@@ -106,7 +101,7 @@ check('the bubble rises', await risen(), await think());
 const o1 = await think();
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 check('the world runs at 1/20 while the core thinks, physics held', near(o1.speed, 0.05) && near(o1.ts, 0.05) && near(o1.tws, 0.05) && o1.phys, o1);
-check("the line is one of brace's", LINES.hard.includes(o1.line), o1.line);
+check('the cloud holds the choices and the dots, and no words of its own', o1.words === 0, o1);
 check('two banked: two picks', o1.picks === 2 && o1.done === 0 && o1.choices.length === 3, o1);
 const pushed = await evaluate(`(() => { const s = ${G}; return { a: { charmed: !!__a.getData('charmed'), stun: __a.getData('stun') || 0 }, hp: s.hp === __hp,
   others: __others.map(e => ({ d: Math.hypot(e.x - s.player.x, e.y - s.player.y), a: Math.atan2(e.y - s.player.y, e.x - s.player.x), hp: e.getData('hp'), stunned: e.getData('stun') > 0, alpha: e.alpha })) }; })()`);
@@ -124,13 +119,13 @@ check("each choice is a bubble in its tree's colour", bubbles.length === 3 && bu
 
 // Phone-size layout: on screen, the core low, the bubble above its head, the choices apart and big enough.
 const layout = async () => evaluate(`(() => { const u = ${U}, t = u.thought, at = t.at, core = t.spec.core(), head = (core.y - core.r) * u.h;
-  const bs = t.bubbles.map(b => b.getBounds()), arcs = t.bubbles.map(b => b.list[0].getBounds()), line = t.line.getBounds(), tip = t.tip.getBounds();
-  const texts = [t.line, t.tip, ...t.bubbles.flatMap(b => b.list.filter(o => o.type === 'Text'))];
-  return { w: u.w, h: u.h, coreY: +core.y.toFixed(3), head: Math.round(head), bottom: Math.round(at.y), lineTop: Math.round(line.top), tipBottom: Math.round(tip.bottom),
+  const bs = t.bubbles.map(b => b.getBounds()), arcs = t.bubbles.map(b => b.list[0].getBounds());
+  const texts = [...t.bubbles.flatMap(b => b.list.filter(o => o.type === 'Text'))];
+  return { w: u.w, h: u.h, coreY: +core.y.toFixed(3), head: Math.round(head), bottom: Math.round(at.y),
     boxes: bs.map(b => ({ l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) })),
     arcs: arcs.map(b => ({ x: b.centerX, y: b.centerY, d: b.width })), minFont: Math.min(...texts.map(o => parseFloat(o.style.fontSize))) }; })()`);
 const fits = (l) => {
-  const on = l.boxes.every((b) => b.l >= 0 && b.r <= l.w && b.t >= 0 && b.b <= l.h) && l.lineTop >= 8 && l.tipBottom <= l.bottom;
+  const on = l.boxes.every((b) => b.l >= 0 && b.r <= l.w && b.t >= 0 && b.b <= l.h);
   const apart = l.arcs.every((a, i) => l.arcs.every((b, j) => i >= j || Math.hypot(a.x - b.x, a.y - b.y) >= (a.d + b.d) / 2));
   return on && apart && l.bottom < l.head && l.arcs.every((a) => a.d >= 95) && l.minFont >= 12 && Math.abs(l.coreY - 0.79) < 0.05;
 };
@@ -138,12 +133,12 @@ const l1 = await layout();
 check('844x390: the bubble fits on screen above the core (low on screen), choices apart and readable', fits(l1), l1);
 await shot('think-hard-844.png');
 
-// Phone: a tap on another choice shows its words but doesn't take it; a tap on the one showing does.
+// Phone: a tap on another choice picks it out but doesn't take it; a tap on the one picked out does.
 const p1 = await bubbleAt(1);
 await tap(p1.x, p1.y);
 await sleep(300);
 const tap1 = await think();
-check('phone: the first tap on a choice shows its words', tap1.focused === 1 && tap1.tip === o1.choices[1].tip && tap1.done === 0 && tap1.banked === 2, tap1);
+check('phone: the first tap on a choice picks it out', tap1.focused === 1 && tap1.done === 0 && tap1.banked === 2, tap1);
 await tap(p1.x, p1.y);
 await sleep(300);
 const tap2 = await think();
@@ -192,17 +187,16 @@ check("phase's ring and wave are phase's colour", st2?.ring?.trait === 'calm' &&
 await risen();
 const o2 = await think();
 check('the shots have faded and gone', await evaluate(`${G}.enemyBullets.getChildren().every(b => !b.active)`));
-check("the line is one of phase's", LINES.calm.includes(o2.line), o2.line);
 check("phase's shade behind it", (await evaluate(`${U}.menu.list.find(o => o.type === 'Rectangle').fillColor`)) === DIM.calm);
 check('three banked: three picks', o2.picks === 3 && o2.banked === 3, o2);
 await shot('think-calm-1280.png');
 
-// Keys: D moves to the next choice and shows its words, Enter takes it.
+// Keys: D moves to the next choice, Enter takes it.
 const f0 = o2.focused;
 await press('d', 'KeyD', 68);
 await sleep(200);
 const k1 = await think();
-check('desktop: a key moves to the next choice and shows its words', k1.focused === f0 + 1 && k1.tip === o2.choices[f0 + 1].tip, k1);
+check('desktop: a key moves to the next choice', k1.focused === f0 + 1, k1);
 const stats0 = await evaluate(`JSON.stringify(${G}.stats)`);
 await press('Enter', 'Enter', 13);
 await sleep(300);
@@ -210,13 +204,13 @@ const k2 = await think();
 const took = o2.choices[f0 + 1].name;
 check('and Enter takes it', k2.done === 1 && k2.banked === 2, k2);
 check(`the pick (${took}) is applied`, took === 'Field Medic' || (await evaluate(`JSON.stringify(${G}.stats)`)) !== stats0);
-// The mouse: hovering a choice shows its words, a click takes it.
+// The mouse: hovering a choice picks it out, a click takes it.
 await risen();
 const m0 = await bubbleAt(0);
 await mouse('mouseMoved', m0.x, m0.y, 'none');
 await sleep(200);
 const h0 = await think();
-check('hovering a choice shows its words', h0.focused === 0 && h0.tip === h0.choices[0].tip, h0);
+check('hovering a choice picks it out', h0.focused === 0, h0);
 const m2 = await bubbleAt(2);
 await click(m2.x, m2.y);
 await sleep(300);
@@ -238,7 +232,6 @@ check("rage's boom: it began after bullet time, shots gone at once, the camera s
 check("rage's ring and wave are rage's colour", st3?.ring?.trait === 'rage' && st3.ring.colour === COLOURS.rage && st3.ripple === 'thinkRage', st3);
 await risen();
 const o3 = await think();
-check("the line is one of rage's", LINES.rage.includes(o3.line), o3.line);
 check("rage's shade behind it; one pick", (await evaluate(`${U}.menu.list.find(o => o.type === 'Rectangle').fillColor`)) === DIM.rage && o3.picks === 1, o3);
 await shot('think-rage-1280.png');
 const r0 = await bubbleAt(0);
