@@ -18,6 +18,9 @@ bash tests/run.sh              # every check
 bash tests/run.sh coretest     # just one (or several, by name)
 ```
 
+If 5173 is taken (another worktree's server), start this one on another port and pass it on:
+`DEV_PORT=5174 GAME_URL=http://127.0.0.1:5174/ bash tests/run.sh`.
+
 Each check prints `PASS` or `FAIL` per line and ends with `ALL PASS` or a count of
 failures. Screenshots land in `tests/.out/<name>/`, which git ignores.
 

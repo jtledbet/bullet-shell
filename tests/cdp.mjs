@@ -4,6 +4,8 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 export async function open({ out, port, url, width = 844, height = 390, dsf = 1, mobile = false, touch = false, warned = true }) {
+  // DEV_PORT: a dev server on another port, when 5173 is taken (say, by another worktree's).
+  if (process.env.DEV_PORT) url = url.replace('127.0.0.1:5173/', `127.0.0.1:${process.env.DEV_PORT}/`);
   mkdirSync(out, { recursive: true });
   const chrome = spawn(process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe', [
     '--headless=new', '--mute-audio', `--remote-debugging-port=${port}`, `--user-data-dir=${join(out, 'profile')}`,

@@ -5,7 +5,7 @@ await t.evaluate(`${t.G}.pauseGame()`); await t.sleep(500);
 t.check('without ?dev: no shotgun switch in the pause menu', !(await t.menuTexts()).some((x) => x.startsWith('shotgun')), await t.menuTexts());
 t.check('and no speed readout, but the version is there', !(await t.menuTexts()).some((x) => / fps /.test(x)) && (await t.menuTexts()).some((x) => /^v\d+\.\d+\.\d+(-\w+)? /.test(x)), (await t.menuTexts()).slice(-3));
 t.check('and no event log', !(await t.evaluate(`!!document.getElementById('devlog')`)));
-await t.evaluate(`location.assign('http://127.0.0.1:5173/?fullres&dev')`); await t.sleep(4000); await t.ready();
+await t.evaluate(`location.assign(location.origin + '/?fullres&dev')`); await t.sleep(4000); await t.ready();
 const { evaluate, click, check, sleep, G, uiPoint, menuTexts, shot } = t;
 // The event log, for phone-only fullscreen bugs.
 const logText = () => evaluate(`document.getElementById('devlog')?.innerText ?? ''`);
@@ -45,13 +45,13 @@ await shot('dev-blast.png');
 await evaluate(`(() => { const s = ${G}; s.events.off('update', window.__hold); s.scene.restart({}); })()`); await sleep(1200);
 check('the next run starts with it', (await evaluate(`${G}.stats.shotgunPellets`)) === 6);
 // Dev mode lasts only for a visit with ?dev in its address.
-await evaluate(`location.assign('http://127.0.0.1:5173/?fullres')`); await sleep(4000); await t.ready();
+await evaluate(`location.assign(location.origin + '/?fullres')`); await sleep(4000); await t.ready();
 check('a visit without ?dev plays without it', (await evaluate(`${G}.stats.shotgunPellets`)) === 0);
 await evaluate(`${G}.pauseGame()`); await sleep(500);
 check('and shows no developer switches', !(await menuTexts()).some((x) => x.startsWith('shotgun') || x.startsWith('flare')), await menuTexts());
 await evaluate(`${G}.resumeGame()`);
-await evaluate(`location.assign('http://127.0.0.1:5173/?fullres&dev')`); await sleep(4000); await t.ready();
+await evaluate(`location.assign(location.origin + '/?fullres&dev')`); await sleep(4000); await t.ready();
 check('the next ?dev visit has it again, switch still on', (await evaluate(`${G}.stats.shotgunPellets`)) === 6);
-await evaluate(`location.assign('http://127.0.0.1:5173/?fullres&dev=off')`); await sleep(4000); await t.ready();
+await evaluate(`location.assign(location.origin + '/?fullres&dev=off')`); await sleep(4000); await t.ready();
 check('?dev=off plays without it', (await evaluate(`${G}.stats.shotgunPellets`)) === 0);
 t.done();
