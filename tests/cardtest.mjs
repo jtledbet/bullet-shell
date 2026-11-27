@@ -9,7 +9,7 @@ const TREES = { rage: ['Quick Trigger', 'Heavy Rounds', 'Split Shot', 'Siphon'],
 // What a card screen shows: each card's frame and lines, and the badge on its top edge.
 const READ = (U) => `(() => { const u = ${U}; const list = u.menu.list; const hex = (n) => n.toString(16).padStart(6, '0');
   const cards = list.filter(o => o.type === 'Rectangle' && o.input && o.height > 100);
-  const title = list.find(o => o.type === 'Text' && o.style.fontSize === '32px') || list.find(o => o.type === 'Text' && /shop/.test(o.text));
+  const title = list.find(o => o.type === 'Text' && o.style.fontSize === '32px') || list.find(o => o.type === 'Text' && /shop/.test(o.text) && !o.text.includes(' · '));
   const fs = u.fsBtn ? u.fsBtn.getBounds() : null;
   return { h: u.h, titleBottom: title ? Math.round(title.getBounds().bottom) : null, fs: fs && { left: Math.round(fs.left), bottom: Math.round(fs.bottom) }, cards: cards.map(c => {
     const top = c.y - c.height / 2; const on = (o) => Math.abs(o.x - c.x) < 1;

@@ -59,7 +59,7 @@ const t = await open({ out: out + '-desktop', port: 9370, url: 'http://127.0.0.1
   check('the gems left behind are gone, and Purse kept half their worth (4 of 9)', opened.ground === 0 && opened.purse === 104, opened);
   const texts = await menuTexts();
   check('the countdown is gone once the offers are up', !(await evaluate(`${G}.countdown.visible`)));
-  check('the offers screen: four offers, the purse, a reroll and the next wave, and no "shop" title', opened.offers === 4 && !texts.some((x) => /shop/.test(x)) && texts.includes('104 gems') && texts.includes('reroll · 5 gems') && texts.includes('next wave'), texts);
+  check('the offers screen: four offers, the purse, a reroll and the next wave, and no "shop" title', opened.offers === 4 && !texts.some((x) => /shop/.test(x) && !/^v\d/.test(x)) && texts.includes('104 gems') && texts.includes('reroll · 5 gems') && texts.includes('next wave'), texts);
   await shot('shop.png');
 
   // ---- Buying: click a card. With too few gems, nothing happens.

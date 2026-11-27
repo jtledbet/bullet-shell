@@ -217,11 +217,27 @@ export const WEAPON_CARDS: Upgrade[] = [
   },
 ];
 
-export function rollUpgrades(count: number, stats: Stats): Upgrade[] {
+/**
+ * Level-up cards lean toward the core's class, as the shop does (Max, 2026-11-26, as phase: "i didn't
+ * see a single blue one on my first level up"). The first card always comes from its own tree when it
+ * has one left; each other card does about LEVEL_LEAN of the time. Without a class, all are alike.
+ */
+const LEVEL_LEAN = 0.6;
+
+export function rollUpgrades(count: number, stats: Stats, lean: Trait | null = null): Upgrade[] {
   const pool = UPGRADES.filter((u) => u.available?.(stats) ?? true);
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
+  const own = pool.filter((u) => lean !== null && u.trait === lean);
+  const rest = pool.filter((u) => !own.includes(u));
+  const take = (from: Upgrade[]) => from.splice(Math.floor(Math.random() * from.length), 1)[0];
+  const offers: Upgrade[] = [];
+  while (offers.length < count && (own.length || rest.length)) {
+    const fromOwn = own.length > 0 && (rest.length === 0 || offers.length === 0 || Math.random() < LEVEL_LEAN);
+    offers.push(take(fromOwn ? own : rest));
   }
-  return pool.slice(0, count);
+  // Shuffled, so the class's own card isn't always the first.
+  for (let i = offers.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [offers[i], offers[j]] = [offers[j], offers[i]];
+  }
+  return offers;
 }

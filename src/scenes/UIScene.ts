@@ -642,6 +642,7 @@ export class UIScene extends Phaser.Scene {
       this.makeButton(card, () => onPick(u), false, true);
       items.push(card, name, desc, tip, ...this.cardBadge(x, top, u.icon, colour));
     });
+    items.push(this.versionLabel());
     return items;
   }
 
@@ -707,6 +708,7 @@ export class UIScene extends Phaser.Scene {
         redraw();
       }, { dx: 0.001, quiet: !canReroll, keepOpen: true, height: 44, tip: 'New offers. Costs more each time.' }),
       ...this.menuButton('next wave', by, () => act.next(), { dx: span / 2 - 90, height: 44, tip: 'The next wave starts.' }),
+      this.versionLabel(this.h - 3),
     );
     return items;
   }
@@ -763,11 +765,20 @@ export class UIScene extends Phaser.Scene {
         ...this.backgroundButton(),
         ...(devOn() ? [...this.devShotgunButton(), ...this.devFlareButton()] : []),
         this.label(this.w / 2, h * 0.8, HEADS_UP, { fontSize: '11px', color: '#64748b', wordWrap: { width: Math.min(520, this.w - 2 * PAD) }, align: 'center' }).setOrigin(0.5, 0),
-        this.label(this.w - PAD, this.h - 14, `v${__APP_VERSION__} · ${__APP_COMMIT__}`, { fontSize: '11px', color: '#475569' }).setOrigin(1, 1),
+        this.versionLabel(),
         // Developer extra (only with `?dev`): how fast it's running and on what, for chasing down lag.
         ...(devOn() ? [this.label(PAD, this.h - 14, this.speedReadout(), { fontSize: '11px', color: '#475569' }).setOrigin(0, 1)] : []),
       ];
     });
+  }
+
+  /**
+   * The version, small in the bottom-right corner of the pause menu, level-ups and the shop (Max,
+   * 2026-11-26: "I want to see the version numbers"). The shop's buttons sit low on a phone, so there
+   * it hugs the bottom edge.
+   */
+  private versionLabel(bottom = this.h - 14) {
+    return this.label(this.w - PAD, bottom, `v${__APP_VERSION__} · ${__APP_COMMIT__}`, { fontSize: '11px', color: '#475569' }).setOrigin(1, 1);
   }
 
   /** Flips mute and saves it. Bound to M, and to the button on the pause menu. */

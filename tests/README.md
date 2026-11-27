@@ -63,6 +63,7 @@ hold the game mid-check. `abilitytest` and `tiptest` clear that to check the car
 | `crowdtest` | The crowd speaks, one line per class, on about one use of the power in five (a fixed roll), never twice within 30 s, for 2.5 s, labels off too: phase, one just charmed asks "who am i?" (the rest "?"); burst, one thrown off alive says "i'm scared"; brace, the first knocked back says "i could have sworn i'd hit him" |
 | `retaketest` | Phasing again while taking an enemy in keeps the take going, so it's drawn in rather than coming back hostile and shrunk beside the core (Duncan's "invisible" enemies) |
 | `headsuptest` | The photosensitivity heads-up: on a fresh device a card with the approved words holds the game until a click, the device remembers it so the next load has none, and the pause menu always shows the words |
+| `leantest` | Level-up cards lean toward the core's class like the shop's (at least one of its own tree, about 60% for the rest; no lean without a class); the version shows on level-ups and on the shop, clear of the next-wave button on a phone-sized screen |
 
 Two more are tools, not checks: `perftest` (frame times and where the time goes) and
 `flareshot` (a screenshot of a flare bursting).

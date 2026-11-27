@@ -2870,7 +2870,7 @@ export class GameScene extends Phaser.Scene {
     this.ui.updateHud(this.hudState());
     restHum(true);
     sfx.levelUp();
-    this.ui.showLevelUp(rollUpgrades(3, this.stats), (upgrade) => {
+    this.ui.showLevelUp(rollUpgrades(3, this.stats, this.strongestTrait()), (upgrade) => {
       upgrade.apply(this.stats, { heal: (n) => (this.hp = Math.min(this.stats.maxHp, this.hp + n)) });
       this.face.react('joy');
       this.pendingLevels--;
