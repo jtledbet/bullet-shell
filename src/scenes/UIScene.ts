@@ -160,6 +160,8 @@ interface CardFace {
 /** What a big pause's think needs from the game (GameScene.openThink). */
 export interface ThinkSpec {
   trait: Trait | null;
+  /** The core's line, already chosen. */
+  line: string;
   /** How many picks: the levels banked. */
   picks: number;
   /** Three fresh choices, leaning to the class. */
@@ -275,7 +277,9 @@ export class UIScene extends Phaser.Scene {
     sinking: boolean;
     cloud?: Phaser.GameObjects.Container;
     trail?: Phaser.GameObjects.Graphics;
+    line?: Phaser.GameObjects.Text;
     bubbles: Phaser.GameObjects.Container[];
+    tip?: Phaser.GameObjects.Text;
     at: { x: number; y: number };
   };
   /** Dev builds only: what the tutorial noticed. */
@@ -718,12 +722,12 @@ export class UIScene extends Phaser.Scene {
   }
 
   /**
-   * The big pause's think (see GameScene's THINK_BANK): a thought bubble rising from the core's head, with
-   * the choices inside it as smaller bubbles in their tree's colour and the picks left as dots. Nothing else
-   * (Max, 2026-11-27: no line over them, no words under them; minimal). The fight shows through around it,
-   * dimmed. Each pick floats into the core and three new choices come, until the bank is spent; then the cloud
-   * sinks back into the head. Desktop: hovering (or the keys) picks a choice out, a click (or Enter) takes it.
-   * Phone: a tap picks one out, and a tap on the one picked out takes it.
+   * The big pause's think (see GameScene's THINK_BANK): a thought bubble rising from the core's head, with the
+   * core's line, the choices inside it as smaller bubbles in their tree's colour, the picks left as dots, and the
+   * focused choice's plain words under them. The fight shows through around it, dimmed. Each pick floats into
+   * the core and three new choices come, until the bank is spent; then the cloud sinks back into the head.
+   * Desktop: hovering (or the keys) shows a choice's words, a click (or Enter) takes it. Phone: a tap shows a
+   * choice's words, and a tap on the one showing takes it.
    */
   showThink(spec: ThinkSpec) {
     this.thought = { spec, choices: spec.roll(), done: 0, risen: false, sinking: false, bubbles: [], at: { x: 0, y: 0 } };
@@ -742,9 +746,10 @@ export class UIScene extends Phaser.Scene {
     const head = (core.y - core.r) * h;
     const bump = Phaser.Math.Clamp(h * 0.035, 9, 20) * look.bump;
     const bottom = Math.max(200, head - THINK_TRAIL);
-    // Inside the body: the choices (with room for their badges above them), and the dots for picks left.
+    // Inside the body: the line, the choices (with room for their badges), the dots for picks left, two lines of plain words.
     const dots = spec.picks > 1 ? 14 : 0;
-    const fixed = 12 + BADGE_R + BADGE_ROOM + dots + 12;
+    // Under the line, room for the choices' badges above their bubbles.
+    const fixed = 10 + 26 + BADGE_R + BADGE_ROOM + dots + 8 + 32 + 8;
     const wide = Math.min(w - 2 * PAD, 640) - 2 * bump;
     const d = Phaser.Math.Clamp(Math.min(bottom - 6 - 2 * bump - fixed, (wide - 2 * THINK_CHOICE_GAP - 40) / 3), THINK_CHOICE_MIN, THINK_CHOICE_MAX);
     const bodyW = Math.min(wide, Math.max(3 * d + 2 * THINK_CHOICE_GAP + 40, 380));
@@ -763,7 +768,12 @@ export class UIScene extends Phaser.Scene {
     g.fillStyle(look.fill, 1);
     for (const b of bumps) g.fillCircle(b.x, b.y, b.r);
     g.fillRoundedRect(-bodyW / 2, top, bodyW, bodyH, corner);
-    const cy = top + 12 + BADGE_R + BADGE_ROOM + d / 2;
+    const line = this.label(0, top + 10, spec.line, { fontSize: '20px', fontStyle: 'bold', color: '#f8fafc' }).setOrigin(0.5, 0);
+    const tip = this
+      .label(0, top + 10 + 26 + BADGE_R + BADGE_ROOM + d + 8 + dots, '', { fontSize: '12px', color: '#cbd5e1', align: 'center', wordWrap: { width: bodyW - 24 }, lineSpacing: 2 })
+      .setOrigin(0.5, 0);
+    th.tip = tip;
+    const cy = top + 10 + 26 + BADGE_R + BADGE_ROOM + d / 2;
     th.bubbles = th.choices.map((u, i) => this.thinkChoice(u, i, (i - (th.choices.length - 1) / 2) * (d + THINK_CHOICE_GAP), cy, d));
     // The picks: a dot each, hollow once made.
     const pips = this.add.graphics();
@@ -773,8 +783,9 @@ export class UIScene extends Phaser.Scene {
       if (i < th.done) pips.lineStyle(1.5, colour, 0.8).strokeCircle(x, y, 3.5);
       else pips.fillStyle(colour, 1).fillCircle(x, y, 4);
     }
-    const cloud = this.add.container(ax, ay, [g, pips, ...th.bubbles]);
+    const cloud = this.add.container(ax, ay, [g, line, pips, tip, ...th.bubbles]);
     th.cloud = cloud;
+    th.line = line;
     th.at = { x: ax, y: ay };
     // The trail: dots rising from the core's head to the cloud, bigger as they go.
     const trail = this.add.graphics();
@@ -798,6 +809,7 @@ export class UIScene extends Phaser.Scene {
 
   /** One choice in the cloud: a round bubble in its tree's colour, its name and what it does, and its icon badge on top. */
   private thinkChoice(u: Upgrade, i: number, x: number, y: number, d: number) {
+    const th = this.thought!;
     const colour = u.trait ? TRAIT_COLOURS[u.trait] : CARD_PLAIN;
     const big = d >= 140;
     const bubble = this.add.circle(0, 0, d / 2, 0x1e293b).setStrokeStyle(2, colour);
@@ -809,7 +821,7 @@ export class UIScene extends Phaser.Scene {
     desc.setY(name.y + name.height + 3);
     const group = this.add.container(x, y, [bubble, name, desc, ...this.cardBadge(0, -d / 2, u.icon, colour)]).setData('y', y);
     bubble.setInteractive({ hitArea: new Phaser.Geom.Circle(d / 2, d / 2, d / 2), hitAreaCallback: Phaser.Geom.Circle.Contains, useHandCursor: true });
-    const f: Focusable = { target: bubble, press: () => this.takeThought(i), plain: false, colour, width: 2 };
+    const f: Focusable = { target: bubble, press: () => this.takeThought(i), plain: false, colour, width: 2, show: () => th.tip?.setText(u.tip.toLowerCase()) };
     this.focusables.push(f);
     let armed = false;
     let focusedAtDown = -1;
@@ -822,7 +834,7 @@ export class UIScene extends Phaser.Scene {
       if (!armed) return;
       armed = false;
       const at = this.focusables.indexOf(f);
-      // On a phone the first tap picks a choice out; a tap on the one picked out takes it.
+      // On a phone the first tap shows a choice's words; a tap on the one showing takes it.
       if (p.wasTouch && focusedAtDown !== at) return this.focus(at);
       this.takeThought(i);
     });
@@ -866,13 +878,14 @@ export class UIScene extends Phaser.Scene {
     });
   }
 
-  /** The cloud's motion while it's up: phase's bobs and its choices drift; rage's trembles. Brace's holds still. */
+  /** The cloud's motion while it's up: phase's bobs and its choices drift; rage's trembles, its line shaking. Brace's holds still. */
   private moveThought() {
     const th = this.thought;
     if (!th?.cloud?.active || th.sinking) return;
     const t = this.time.now;
     if (th.spec.trait === 'rage') {
       th.cloud.setPosition(th.at.x + Phaser.Math.FloatBetween(-0.8, 0.8), th.at.y + Phaser.Math.FloatBetween(-0.8, 0.8));
+      th.line?.setAngle(Phaser.Math.FloatBetween(-3, 3));
     } else if (th.spec.trait === 'calm') {
       th.cloud.y = th.at.y + Math.sin(t / 650) * 3;
       th.bubbles.forEach((b, i) => (b.y = (b.getData('y') as number) + Math.sin(t / 820 + i * 2.1) * 2));
