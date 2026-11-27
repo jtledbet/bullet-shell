@@ -429,6 +429,15 @@ const FLARE_RANGE = 420;
 const FLARE_RADIUS = 80;
 const FLARE_DAMAGE = 6;
 const FLARE_ENERGY = 0.4;
+/**
+ * A flare's flash, kept easy on the eyes however strong the flare (Max, 2026-11-26, at level 24:
+ * "i'm also blind"). The glow is never wider than FLASH_MAX_RADIUS (world px) nor brighter than
+ * FLASH_ALPHA, and there is at most one every FLASH_GAP real seconds (under three a second, the
+ * limit for flashing on screen). A flare bursting in between still gets its ring, sparks and wave.
+ */
+const FLASH_MAX_RADIUS = 150;
+const FLASH_ALPHA = 0.5;
+const FLASH_GAP = 0.4;
 /** Developer extra: flares this often from the first second. */
 const DEV_FLARE_EVERY = 2;
 /**
@@ -625,6 +634,8 @@ export class GameScene extends Phaser.Scene {
   private hitStop = 0;
   /** Seconds left in the background's jolt, and which way it goes. */
   private gridKick = 0;
+  /** When the last flare flash went off (real seconds), so flashes never come too fast. */
+  private flashAt = -1e9;
   private blastAngle = 0;
   private spawnTimer = 0;
   /** How much Siphon may still give back right now; it refills over time. */
@@ -2012,11 +2023,16 @@ export class GameScene extends Phaser.Scene {
     this.ripple(x, y, 'flare');
     this.flecks.explode(16, x, y);
     const colour = lerpColor(this.coreColour, 0xffffff, 0.3);
-    // A glow that swells past the blast's edge, white-hot in the middle, and a ring that marks its reach.
-    const full = (reach * 2.8) / (24 * T);
-    const flash = this.add.image(x, y, 'flare').setTint(colour).setDepth(6).setBlendMode(Phaser.BlendModes.ADD).setScale(full * 0.35);
+    // A glow that swells a little past the blast's edge, up to a size and brightness that stay easy on the eyes.
+    const now = this.game.loop.time / 1000;
+    if (now - this.flashAt >= FLASH_GAP) {
+      this.flashAt = now;
+      const full = (2 * Math.min(reach * 1.4, FLASH_MAX_RADIUS)) / (24 * T);
+      const flash = this.add.image(x, y, 'flare').setTint(colour).setDepth(6).setBlendMode(Phaser.BlendModes.ADD).setScale(full * 0.35).setAlpha(FLASH_ALPHA);
+      this.tweens.add({ targets: flash, scale: full, alpha: 0, duration: 420, ease: 'Cubic.Out', onComplete: () => flash.destroy() });
+    }
+    // And a ring that marks its reach.
     const ring = this.add.circle(x, y, reach).setStrokeStyle(3, colour, 0.95).setDepth(6).setScale(0.25);
-    this.tweens.add({ targets: flash, scale: full, alpha: 0, duration: 420, ease: 'Cubic.Out', onComplete: () => flash.destroy() });
     this.tweens.add({ targets: ring, scale: 1, alpha: 0, duration: 360, ease: 'Cubic.Out', onComplete: () => ring.destroy() });
   }
 
