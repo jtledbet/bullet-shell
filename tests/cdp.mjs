@@ -7,7 +7,8 @@ export async function open({ out, port, url, width = 844, height = 390, dsf = 1,
   mkdirSync(out, { recursive: true });
   const chrome = spawn(process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe', [
     '--headless=new', '--mute-audio', `--remote-debugging-port=${port}`, `--user-data-dir=${join(out, 'profile')}`,
-    '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', 'about:blank',
+    // ANGLE=d3d11 (or gl) draws on the real graphics card instead of in software (phaseperf uses it for frame rates).
+    '--no-first-run', `--use-angle=${process.env.ANGLE || 'swiftshader'}`, '--enable-unsafe-swiftshader', 'about:blank',
   ], { stdio: 'ignore' });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let target;

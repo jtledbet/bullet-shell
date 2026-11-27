@@ -19,7 +19,7 @@ await evaluate(`${G}.useAbility()`); await sleep(1800);
 let f = await foes();
 check('ghosting charms the four nearby', f.length === 4 && f.every((e) => e.charmed), f);
 check('they come close and keep pace, not attacking', f.every((e) => e.d < 130) && (await me()).hp >= 59.9, { f, me: await me() });
-check('each is ringed in blue', (await evaluate(`${G}.charmFx.commandBuffer.length`)) > 8);
+check('each is ringed in blue', (await evaluate(`${G}.charmRings.filter(r => r.visible && r.tintTopLeft === 0x7dd3fc).length`)) === 4, await evaluate(`${G}.charmRings.map(r => ({ on: r.visible, tint: r.tintTopLeft.toString(16) }))`));
 await shot('charmed.png');
 
 // Touch one: it is taken in.
