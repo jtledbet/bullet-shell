@@ -30,9 +30,9 @@ let t = await open({ out: out + '-desktop', port: 9357, url: 'http://127.0.0.1:5
   check('the pause button names its keys', (await tipText())?.includes('esc, p and space'), await tipText());
   await evaluate(`${G}.pauseGame()`); await sleep(500);
   check('opening a menu clears any tip', (await tipText()) === null);
-  const l = await uiPoint(`u.menu.list.find(o => o.type === 'Text' && o.text.startsWith('labels'))`);
+  const l = await uiPoint(`u.menu.list.find(o => o.type === 'Text' && o.text === 'reorient')`);
   await mouse('mouseMoved', l.x, l.y, 'none'); await sleep(200);
-  check('menu buttons explain themselves', (await tipText())?.startsWith('with labels on'), await tipText());
+  check('menu buttons explain themselves', (await tipText())?.startsWith('give up this run'), await tipText());
   await shot('hover-menu.png');
   await evaluate(`${G}.resumeGame()`); await sleep(200);
   check('closing the menu clears it', (await tipText()) === null, await tipText());
