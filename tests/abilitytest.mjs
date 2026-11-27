@@ -90,7 +90,8 @@ check('pressing the button did not start the aim stick', (await evaluate(`${U}.s
 await sleep(1500);
 await shot('ability-charging.png');
 await evaluate(`${G}.pauseGame()`); await sleep(200);
-check('hidden while paused', !(await ab()).vis, null);
+// Since v0.36.6-shop it stays up over the pause menu, where it can be dragged (Max, 2026-11-27; dragtest).
+check('shown over the pause menu', (await ab()).vis && (await evaluate(`${U}.ability.depth > ${U}.menu.depth`)), null);
 await evaluate(`${G}.resumeGame()`); await sleep(6000);
 a = await ab();
 check('recharged and back', a.vis && a.cd === 0, a);

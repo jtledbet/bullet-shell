@@ -6,7 +6,7 @@ import { pixelRatio } from '../display';
 import { canFullscreen, toggleFullscreen } from '../fullscreen';
 import { devLog } from '../devlog';
 import { refreshMusic } from '../music';
-import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, setDevFlare, setDevShotgun, setMuted } from '../storage';
+import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, powerSpot, setDevFlare, setDevShotgun, setMuted, setPowerSpot, type PowerSpot } from '../storage';
 import { CORE_WHITE, POWER_NAMES, POWER_TIPS, TRAIT_COLOURS, type Trait } from '../traits';
 import type { HudState, MapState, ShopActions, ShopView } from './GameScene';
 import type { CardIcon, Upgrade } from '../upgrades';
@@ -101,6 +101,14 @@ const CORNER_AWAKE_MS = 3000;
 const CORNER_REST_ALPHA = 0.2;
 /** The power button's radius. Its colour comes from the trait driving it. */
 const ABILITY_R = 22;
+/** How far the button reaches from its centre, its outer ring included: a dragged button keeps all of that inside the margin. */
+const ABILITY_RIM = ABILITY_R + 7;
+/**
+ * The power button's depth. In play it sits just under the pause and fullscreen buttons, so a button dragged over them
+ * can't cover them. On the pause menu it sits over everything there, the fullscreen button too, so a drag never ends on another button.
+ */
+const ABILITY_DEPTH = 149;
+const ABILITY_LIFTED = 215;
 /**
  * The card that introduces a power: how long it ignores input after appearing (so a click
  * already on its way can't skip it), and how long it takes to shrink into the button.
@@ -239,6 +247,14 @@ export class UIScene extends Phaser.Scene {
   /** The power's name beside its button: always on desktop, and on phones when labels are on. */
   private abilityCaption!: Phaser.GameObjects.Text;
   private abilityReady = false;
+  /**
+   * The power button on the pause menu, where it can be dragged anywhere (Max, 2026-11-27): whether it's up there now,
+   * and the drag under way: which pointer, where the button sits from it, and where the button has got to.
+   */
+  private powerLifted = false;
+  private powerDrag?: { id: number; dx: number; dy: number; at?: PowerSpot };
+  /** The power button's press area (a square round it, Phaser's default for a shape). */
+  private abilityZone!: Phaser.GameObjects.Arc;
   /** Powers already introduced this visit. Each gets its card once, the first time it appears; the set outlives restarts. */
   private introduced = new Set<Trait>();
   private powerCard?: Phaser.GameObjects.Container;
@@ -349,20 +365,28 @@ export class UIScene extends Phaser.Scene {
       this.mapZone = this.tip(this.add.zone(-999, -999, MAP_R * 2, MAP_R * 2).setInteractive(), shown('A map of what is around you. Green dots are gems. White dots are energy, which heals you. Red dots are enemies.'));
     }
 
-    // The ability button: tap (or right-click anywhere on desktop). Hidden until the core has a trait.
+    // The ability button: tap (or right-click anywhere on desktop). Hidden until the core has a trait. On the pause menu, a press drags it instead.
     this.abilityGfx = this.add.graphics();
     const abilityZone = this.add.circle(0, 0, ABILITY_R + 10, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    this.abilityZone = abilityZone;
     abilityZone.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      if (p.button === 0) this.onAbilityRequested?.();
+      if (p.button !== 0) return;
+      if (this.powerLifted) this.grabPower(p);
+      else this.onAbilityRequested?.();
     });
-    this.tip(abilityZone, () => (this.abilityTrait ? powerTip(this.abilityTrait) : ''));
+    this.tip(abilityZone, () => (this.abilityTrait && !this.powerDrag ? powerTip(this.abilityTrait) : ''));
+    this.powerLifted = false;
+    this.powerDrag = undefined;
+    this.input.on('pointermove', this.dragPower, this);
+    this.input.on('pointerup', this.dropPower, this);
+    this.input.on('pointerupoutside', this.dropPower, this);
     // On desktop the button always carries the key that uses it.
     const abilityKey = this
       .label(0, 0, POWER.glyph, { fontSize: '16px', fontStyle: 'bold', color: '#f8fafc' })
       .setOrigin(0.5)
       .setAlpha(0.85)
       .setVisible(!this.sys.game.device.input.touch);
-    this.ability = this.add.container(0, 0, [this.abilityGfx, abilityKey, abilityZone]).setDepth(150).setVisible(false);
+    this.ability = this.add.container(0, 0, [this.abilityGfx, abilityKey, abilityZone]).setDepth(ABILITY_DEPTH).setVisible(false);
     this.abilityCaption = this.label(0, 0, '', { fontSize: '13px', color: '#cbd5e1' }).setOrigin(1, 0.5).setDepth(150).setVisible(false);
     this.abilityReady = false;
     // The old scene's objects are gone after a restart.
@@ -468,6 +492,7 @@ export class UIScene extends Phaser.Scene {
     this.hint?.setPosition(this.w / 2, this.h - PAD);
     if (this.powerCard && !this.powerCard.getData('closing')) this.powerCard.setPosition(this.w / 2, this.h / 2);
     if (this.menu) this.buildMenu();
+    if (this.powerLifted) this.placePower();
   }
 
   updateHud(s: HudState) {
@@ -567,10 +592,9 @@ export class UIScene extends Phaser.Scene {
     this.abilityCaption
       .setVisible(labelsOn() || !touch)
       .setText(POWER_NAMES[a.trait])
-      .setOrigin(touch ? 1 : 0, 0.5)
-      .setPosition(touch ? x - ABILITY_R - 14 : x + ABILITY_R + 14, y + bob)
       .setAngle(Phaser.Math.FloatBetween(-shake, shake) * 2.5)
       .setAlpha(ready ? 1 : 0.5);
+    this.placeAbilityCaption(x, y + bob);
     const g = this.abilityGfx.clear();
     g.fillStyle(colour, ready ? 0.45 : 0.14).fillCircle(0, 0, ABILITY_R);
     g.lineStyle(3, colour, 0.2).strokeCircle(0, 0, ABILITY_R + 5);
@@ -589,10 +613,108 @@ export class UIScene extends Phaser.Scene {
     if (appearing) sfx.ready();
   }
 
-  /** Where the power button sits. Phones: just above where the right thumb rests. Desktop: top left, under the health bar, where the eye already goes. */
+  /**
+   * Where the power button sits. Phones: just above where the right thumb rests. Desktop: top left, under the health bar,
+   * where the eye already goes. Once dragged on the pause menu, wherever it was left (powerRoom).
+   */
   private abilitySpot() {
+    const spot = this.powerDrag?.at ?? powerSpot();
+    if (spot) {
+      const r = this.powerRoom();
+      return { x: r.x + spot.x * r.w, y: r.y + spot.y * r.h };
+    }
     const touch = this.sys.game.device.input.touch;
     return { x: touch ? this.w - PAD - 64 : PAD + ABILITY_R + 5, y: touch ? this.h - PAD - 150 : PAD + 58 + ABILITY_R };
+  }
+
+  /**
+   * The room the power button's centre can move in: the screen, less the margin and the button's own reach, so all of
+   * it stays on screen. A dragged spot is kept as shares of this, so it holds its place through a resize or a turn.
+   */
+  private powerRoom() {
+    const x = PAD + ABILITY_RIM;
+    const y = PAD + ABILITY_RIM;
+    return { x, y, w: Math.max(0, this.w - 2 * x), h: Math.max(0, this.h - 2 * y) };
+  }
+
+  /** The power's name beside its button: on its left on phones, on its right on desktop; on the other side where there's no room. */
+  private placeAbilityCaption(x: number, y: number) {
+    const c = this.abilityCaption;
+    const gap = ABILITY_R + 14;
+    let left = this.sys.game.device.input.touch;
+    if (left && x - gap - c.width < PAD) left = false;
+    else if (!left && x + gap + c.width > this.w - PAD) left = true;
+    c.setOrigin(left ? 1 : 0, 0.5).setPosition(left ? x - gap : x + gap, y);
+  }
+
+  /** The power button and its name at their spot, still (no tremble or bob): on the pause menu. */
+  private placePower() {
+    const { x, y } = this.abilitySpot();
+    this.ability.setPosition(x, y);
+    this.placeAbilityCaption(x, y);
+    this.abilityCaption.setAngle(0);
+  }
+
+  /**
+   * The pause menu is up: the power button (and its name, where it shows) comes up over it, where it can be dragged
+   * anywhere (Max, 2026-11-27). Only if it was showing in play.
+   */
+  private liftPower(shown: boolean, named: boolean) {
+    if (!shown) return;
+    this.powerLifted = true;
+    this.ability.setDepth(ABILITY_LIFTED).setVisible(true);
+    this.abilityCaption.setDepth(ABILITY_LIFTED).setVisible(named);
+    this.placePower();
+  }
+
+  /** The pause menu is gone: the button goes back under, hidden until the next frame of play draws it, as after any menu. */
+  private lowerPower() {
+    if (!this.powerLifted) return;
+    this.dropPower();
+    this.powerLifted = false;
+    this.ability.setDepth(ABILITY_DEPTH).setVisible(false);
+    this.abilityCaption.setDepth(150).setVisible(false);
+  }
+
+  /** A press on the lifted button: it follows that pointer, keeping where it was held. */
+  private grabPower(p: Phaser.Input.Pointer) {
+    if (this.powerDrag) return;
+    const zoom = this.cameras.main.zoom;
+    const { x, y } = this.abilitySpot();
+    this.powerDrag = { id: p.id, dx: x - p.x / zoom, dy: y - p.y / zoom };
+    this.hideTip();
+    this.capturePointer(true);
+  }
+
+  /**
+   * While it's dragged, the button's press area covers the whole screen (it sits over everything on the pause menu), so the
+   * pointer can never slip off it onto another button: nothing else is hovered, takes the focus, explains itself or hears the
+   * pointer let go. Then it's its own size again.
+   */
+  private capturePointer(on: boolean) {
+    const area = this.abilityZone.input?.hitArea as Phaser.Geom.Rectangle | undefined;
+    const z = this.abilityZone;
+    const reach = on ? 4 * Math.max(this.w, this.h) : 0;
+    area?.setTo(-reach, -reach, z.width + 2 * reach, z.height + 2 * reach);
+  }
+
+  private dragPower(p: Phaser.Input.Pointer) {
+    const d = this.powerDrag;
+    if (!d || d.id !== p.id || !this.powerLifted) return;
+    const zoom = this.cameras.main.zoom;
+    const r = this.powerRoom();
+    const share = (at: number, from: number, size: number) => (size > 0 ? Phaser.Math.Clamp((at - from) / size, 0, 1) : 0.5);
+    d.at = { x: share(p.x / zoom + d.dx, r.x, r.w), y: share(p.y / zoom + d.dy, r.y, r.h) };
+    this.placePower();
+  }
+
+  /** The drag ends: the spot is kept on this device. A press that never moved leaves the button where it was. */
+  private dropPower(p?: Phaser.Input.Pointer) {
+    const d = this.powerDrag;
+    if (!d || (p && d.id !== p.id)) return;
+    this.powerDrag = undefined;
+    this.capturePointer(false);
+    if (d.at) setPowerSpot(d.at);
   }
 
   /** Whether this power still needs its card this visit. */
@@ -1068,6 +1190,9 @@ export class UIScene extends Phaser.Scene {
   }
 
   showPause(onResume: () => void, onRestart: () => void) {
+    // The power button, as it showed in play (openMenu hides it), comes up over the menu to be dragged.
+    const power = this.ability.visible;
+    const named = this.abilityCaption.visible;
     this.openMenu(() => {
       const { w, h } = this;
       // Behind it all, over the dimmed game: the stars (drawn each frame in update).
@@ -1116,6 +1241,7 @@ export class UIScene extends Phaser.Scene {
         ...(devOn() ? [this.label(PAD, this.h - 14, this.speedReadout(), { fontSize: '11px', color: '#475569' }).setOrigin(0, 1)] : []),
       ];
     });
+    this.liftPower(power, named);
   }
 
   /**
@@ -1245,6 +1371,7 @@ export class UIScene extends Phaser.Scene {
 
   closeMenu() {
     this.hideTip();
+    this.lowerPower();
     this.menu?.destroy();
     this.menu = this.menuBuild = undefined;
     this.focusables = [];
@@ -1331,6 +1458,7 @@ export class UIScene extends Phaser.Scene {
 
   private openMenu(build: () => Phaser.GameObjects.GameObject[], dim: MenuDim = MENU_DIM) {
     this.menuDim = dim;
+    this.lowerPower();
     this.dismissHint();
     this.sticks?.reset();
     if (this.sticks) this.sticks.enabled = false;
