@@ -62,6 +62,7 @@ hold the game mid-check. `abilitytest` and `tiptest` clear that to check the car
 | `flashtest` | A flare's flash stays easy on the eyes however strong the flare: one at a time (at most one every 0.4 s), half bright at most, no wider than 150 world px across the radius; a weak flare's glow still swells a little past its reach |
 | `crowdtest` | The crowd speaks, one line per class, on about one use of the power in five (a fixed roll), never twice within 30 s, for 2.5 s, labels off too: phase, one just charmed asks "who am i?" (the rest "?"); burst, one thrown off alive says "i'm scared"; brace, the first knocked back says "i could have sworn i'd hit him" |
 | `retaketest` | Phasing again while taking an enemy in keeps the take going, so it's drawn in rather than coming back hostile and shrunk beside the core (Duncan's "invisible" enemies) |
+| `headsuptest` | The photosensitivity heads-up: on a fresh device a card with the approved words holds the game until a click, the device remembers it so the next load has none, and the pause menu always shows the words |
 
 Two more are tools, not checks: `perftest` (frame times and where the time goes) and
 `flareshot` (a screenshot of a flare bursting).

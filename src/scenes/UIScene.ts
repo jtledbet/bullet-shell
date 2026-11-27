@@ -65,6 +65,8 @@ const ABILITY_R = 22;
  * already on its way can't skip it), and how long it takes to shrink into the button.
  */
 const CARD_ARM_MS = 600;
+/** A photosensitivity heads-up (Max approved the words, 2026-11-26): once per device before play, and always on the pause menu. */
+const HEADS_UP = 'heads up: bright flashes and moving patterns. if light affects you, play with care and stop if you feel unwell.';
 const CARD_SHRINK_MS = 420;
 /** The third nudge for a player who hasn't done anything: one quiet word under the core. */
 const NUDGE_WORD = 'move';
@@ -536,6 +538,33 @@ export class UIScene extends Phaser.Scene {
     });
   }
 
+  /** Once per device, before anything moves: the heads-up about flashes on a card, held until a tap, click, Enter or Space. */
+  showHeadsUp(done: () => void) {
+    const touch = this.sys.game.device.input.touch;
+    const width = Math.min(380, this.w - 2 * PAD);
+    const what = this.label(0, 0, HEADS_UP, { fontSize: '15px', color: '#e2e8f0', wordWrap: { width: width - 40 }, lineSpacing: 4, align: 'center' }).setOrigin(0.5, 0);
+    const how = this.label(0, 0, touch ? 'tap to begin' : 'click to begin', { fontSize: '13px', color: '#94a3b8' }).setOrigin(0.5, 0);
+    const height = 24 + what.height + 16 + how.height + 22;
+    what.setPosition(0, -height / 2 + 24);
+    how.setPosition(0, what.y + what.height + 16);
+    const bg = this.add.rectangle(0, 0, width, height, 0x0b1222, 0.95).setStrokeStyle(1.5, 0x94a3b8, 0.6);
+    const card = this.add.container(this.w / 2, this.h / 2, [bg, what, how]).setDepth(450).setAlpha(0);
+    this.tweens.add({ targets: card, alpha: 1, duration: 200 });
+    const keys = ['ENTER', 'SPACE'];
+    const close = () => {
+      if (!card.active || card.getData('closing')) return;
+      card.setData('closing', true);
+      this.input.off('pointerdown', close);
+      keys.forEach((k) => this.input.keyboard?.off(`keydown-${k}`, close));
+      this.tweens.add({ targets: card, alpha: 0, duration: 200, onComplete: () => { card.destroy(); done(); } });
+    };
+    this.time.delayedCall(CARD_ARM_MS, () => {
+      if (!card.active) return;
+      this.input.on('pointerdown', close);
+      keys.forEach((k) => this.input.keyboard?.on(`keydown-${k}`, close));
+    });
+  }
+
   /**
    * The minimap: what is around the core, out to MAP_RANGE. Gems beyond that sit on the rim, so
    * it still points the way to them. Phones keep the right side for the power button, so there it
@@ -733,6 +762,7 @@ export class UIScene extends Phaser.Scene {
         ...this.labelsButton(),
         ...this.backgroundButton(),
         ...(devOn() ? [...this.devShotgunButton(), ...this.devFlareButton()] : []),
+        this.label(this.w / 2, h * 0.8, HEADS_UP, { fontSize: '11px', color: '#64748b', wordWrap: { width: Math.min(520, this.w - 2 * PAD) }, align: 'center' }).setOrigin(0.5, 0),
         this.label(this.w - PAD, this.h - 14, `v${__APP_VERSION__} · ${__APP_COMMIT__}`, { fontSize: '11px', color: '#475569' }).setOrigin(1, 1),
         // Developer extra (only with `?dev`): how fast it's running and on what, for chasing down lag.
         ...(devOn() ? [this.label(PAD, this.h - 14, this.speedReadout(), { fontSize: '11px', color: '#475569' }).setOrigin(0, 1)] : []),

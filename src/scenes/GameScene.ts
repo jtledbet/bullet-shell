@@ -6,7 +6,7 @@ import { Face } from '../face';
 import { sfx } from '../audio';
 import { pixelRatio, TEX_SCALE } from '../display';
 import { lullHum, restHum, setDanger, setHum, setPauseMusic } from '../music';
-import { bestRun, bulletSeen, devFlareOn, devShotgunOn, labelsOn, recordRun, setBulletSeen, setDev, setLabels, starsOn } from '../storage';
+import { bestRun, bulletSeen, devFlareOn, devShotgunOn, labelsOn, recordRun, setBulletSeen, setDev, setLabels, setWarned, starsOn, warned } from '../storage';
 import { CORE_COLOURS, CORE_WHITE, POWER_NAMES, TRAIT_COLOURS, type Trait } from '../traits';
 import { baseStats, rollUpgrades, type Stats } from '../upgrades';
 import { priceOf, rerollPrice, rollShop, SHOP_OFFERS, type ShopItem } from '../shop';
@@ -715,6 +715,8 @@ export class GameScene extends Phaser.Scene {
   private notYetAt = -Infinity;
   /** When (run seconds) one of the crowd last spoke (CROWD_SAYS), and whether this brace's first knock-back will. */
   private crowdSaidAt = -Infinity;
+  /** The heads-up about flashes is on screen. */
+  private warning = false;
   private braceSays = false;
   /** When (run seconds) an enemy will say "you again..." on this run; null if it won't (or already has). */
   private youAgainAt: number | null = null;
@@ -1002,6 +1004,8 @@ export class GameScene extends Phaser.Scene {
     }
     // The "turn your phone sideways" overlay covers the game; don't play on underneath it.
     if (this.rotatePrompt.matches) return this.pauseGame();
+    // Once per device, before anything moves: the heads-up about flashes.
+    if (!warned() && this.headsUp()) return;
     // Bullet time runs on real seconds; everything else on the world's, slowed while it lasts.
     const dt = (delta / 1000) * this.bulletTime(delta / 1000);
     // The run clock (and so difficulty) starts after the tutorial.
@@ -2440,6 +2444,22 @@ export class GameScene extends Phaser.Scene {
     if (!this.braceSays) return;
     this.braceSays = false;
     this.crowdSays(e, 'hard');
+  }
+
+  /** The heads-up about flashes, holding the game until the player is ready (see HEADS_UP in UIScene). Returns whether it holds this frame. */
+  private headsUp() {
+    if (this.warning) return true;
+    if (!this.ui.sys.isActive()) return true;
+    this.warning = true;
+    this.frozen = true;
+    this.physics.pause();
+    this.ui.showHeadsUp(() => {
+      setWarned(true);
+      this.warning = false;
+      this.frozen = false;
+      this.physics.resume();
+    });
+    return true;
   }
 
   /** A power new to this visit is explained on a card first, with the game held until the player is ready. Returns whether it did. */

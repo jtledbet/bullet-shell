@@ -19,6 +19,8 @@ interface Save {
   stars: boolean;
   /** Whether this device has seen the first, full bullet time (Max, 2026-11-26). */
   bulletSeen: boolean;
+  /** Whether this device has seen the heads-up about flashes (Max, 2026-11-26). */
+  warned: boolean;
   best: BestRun | null;
   /** Developer extras on this device (turned on with `?dev` in the URL), and the auto shotgun among them. */
   dev: boolean;
@@ -40,13 +42,14 @@ function read(): Save {
       labels: parsed?.labels === true,
       stars: parsed?.stars === true,
       bulletSeen: parsed?.bulletSeen === true,
+      warned: parsed?.warned === true,
       best: validBest(parsed?.best),
       dev: parsed?.dev === true,
       devShotgun: parsed?.devShotgun === true,
       devFlare: parsed?.devFlare === true,
     };
   } catch {
-    return { muted: false, labels: false, stars: false, bulletSeen: false, best: null, dev: false, devShotgun: false, devFlare: false };
+    return { muted: false, labels: false, stars: false, bulletSeen: false, warned: false, best: null, dev: false, devShotgun: false, devFlare: false };
   }
 }
 
@@ -80,6 +83,13 @@ export const bulletSeen = () => save.bulletSeen;
 
 export function setBulletSeen(seen: boolean) {
   save.bulletSeen = seen;
+  write();
+}
+
+export const warned = () => save.warned;
+
+export function setWarned(seen: boolean) {
+  save.warned = seen;
   write();
 }
 
