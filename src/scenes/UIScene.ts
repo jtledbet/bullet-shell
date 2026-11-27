@@ -67,6 +67,30 @@ const ABILITY_R = 22;
 const CARD_ARM_MS = 600;
 /** A photosensitivity heads-up (Max approved the words, 2026-11-26): once per device before play, and always on the pause menu. */
 const HEADS_UP = 'heads up: bright flashes and moving patterns. if light affects you, play with care and stop if you feel unwell.';
+/**
+ * A caption under each of the run's buttons, always shown, so a phone can read them too (Max, 2026-11-26,
+ * on resume, reorient and retire: "am I starting over or am I starting over"; then "Yes, as captions").
+ * His approved words, exactly. The longer tips stay on hover. What carries over between runs: docs/runs.md.
+ */
+const CAPTIONS = {
+  over: {
+    resume: 'a new run as the same core. your class stays and orientation is skipped. levels, upgrades and gems start over.',
+    reorient: 'a new run from orientation. you choose your class again. everything starts over.',
+    retire: 'leave the game for the games page.',
+  },
+  pause: {
+    resume: 'back to this run.',
+    reorient: 'give up this run and start over from orientation.',
+    retire: 'end this run and leave for the games page.',
+  },
+} as const;
+/** A caption's size, its gap under its button, and the room kept between it and the next button down. */
+const CAPTION_SIZE = 12;
+const CAPTION_GAP = 4;
+const CAPTION_ROOM = 10;
+/** A menu button's height; on a short screen the pause menu's may shrink to the smaller one, so the captions fit. */
+const MENU_BUTTON_H = 56;
+const MENU_BUTTON_MIN_H = 40;
 const CARD_SHRINK_MS = 420;
 /** The third nudge for a player who hasn't done anything: one quiet word under the core. */
 const NUDGE_WORD = 'move';
@@ -725,6 +749,9 @@ export class UIScene extends Phaser.Scene {
       const record = this
         .label(w / 2, h * 0.51, bestText, { fontSize: '15px', color: newBest ? '#fbbf24' : '#94a3b8' })
         .setOrigin(0.5);
+      const y = h * 0.64;
+      // Each button's caption under it (CAPTIONS), wrapped to the button's width.
+      const under = (text: string, dx: number) => this.caption(text, w / 2 + dx, y + MENU_BUTTON_H / 2 + CAPTION_GAP, 180);
       return [
         this.title('Game over', h * 0.28),
         summary,
@@ -732,32 +759,64 @@ export class UIScene extends Phaser.Scene {
         // The same three words as the pause menu (Max, 2026-11-25). Without a core to go back in as, reorient and retire.
         ...(onAgain
           ? [
-              ...this.menuButton('resume', h * 0.64, onAgain, { dx: -PAIR_OFFSET * 2, tip: 'Straight back in as the same core, skipping orientation.' }),
-              ...this.menuButton('reorient', h * 0.64, onStart, { dx: 0.001, quiet: true, tip: 'Through orientation again. You could become something else.' }),
-              ...this.exitButton(h * 0.64, PAIR_OFFSET * 2, 'retire'),
+              ...this.menuButton('resume', y, onAgain, { dx: -PAIR_OFFSET * 2, tip: 'Straight back in as the same core, skipping orientation.' }),
+              under(CAPTIONS.over.resume, -PAIR_OFFSET * 2),
+              ...this.menuButton('reorient', y, onStart, { dx: 0.001, quiet: true, tip: 'Through orientation again. You could become something else.' }),
+              under(CAPTIONS.over.reorient, 0),
+              ...this.exitButton(y, PAIR_OFFSET * 2, 'retire'),
+              under(CAPTIONS.over.retire, PAIR_OFFSET * 2),
             ]
           : [
-              ...this.menuButton('reorient', h * 0.64, onStart, { dx: -PAIR_OFFSET, tip: 'Through orientation again. You could become something else.' }),
-              ...this.exitButton(h * 0.64, PAIR_OFFSET, 'retire'),
+              ...this.menuButton('reorient', y, onStart, { dx: -PAIR_OFFSET, tip: 'Through orientation again. You could become something else.' }),
+              under(CAPTIONS.over.reorient, -PAIR_OFFSET),
+              ...this.exitButton(y, PAIR_OFFSET, 'retire'),
+              under(CAPTIONS.over.retire, PAIR_OFFSET),
             ]),
+        // The version, as on every other menu.
+        this.versionLabel(),
       ];
     });
   }
 
   showPause(onResume: () => void, onRestart: () => void) {
     this.openMenu(() => {
-      const h = this.h;
+      const { w, h } = this;
       // Behind it all, over the dimmed game: the stars (drawn each frame in update).
       this.stars = this.add.graphics();
-      this.starfield.draw(this.stars, this.w, h, this.starTravel);
+      this.starfield.draw(this.stars, w, h, this.starTravel);
+      // Each button's caption under it (CAPTIONS). Where they fit, the buttons keep their places. On a short
+      // screen (a phone) the two rows close up between the title and the heads-up line, shrinking a little if need be.
+      const capResume = this.caption(CAPTIONS.pause.resume, w / 2, 0, 200);
+      const capReorient = this.caption(CAPTIONS.pause.reorient, w / 2 - PAIR_OFFSET, 0, 180);
+      const capRetire = this.caption(CAPTIONS.pause.retire, w / 2 + PAIR_OFFSET, 0, 180);
+      const c1 = capResume.height;
+      const c2 = Math.max(capReorient.height, capRetire.height);
+      const top = h * 0.25 + 24;
+      const bottom = h * 0.8 - 8;
+      let bh = MENU_BUTTON_H;
+      let y1 = h * 0.47;
+      let y2 = h * 0.68;
+      const fits = y1 + bh / 2 + CAPTION_GAP + c1 + CAPTION_ROOM <= y2 - bh / 2 && y2 + bh / 2 + CAPTION_GAP + c2 <= bottom;
+      if (!fits) {
+        const words = 2 * CAPTION_GAP + c1 + c2 + CAPTION_ROOM;
+        bh = Phaser.Math.Clamp((bottom - top - words) / 2, MENU_BUTTON_MIN_H, MENU_BUTTON_H);
+        y1 = top + Math.max(0, (bottom - top - words - 2 * bh) / 2) + bh / 2;
+        y2 = y1 + bh / 2 + CAPTION_GAP + c1 + CAPTION_ROOM + bh / 2;
+      }
+      capResume.setY(y1 + bh / 2 + CAPTION_GAP);
+      capReorient.setY(y2 + bh / 2 + CAPTION_GAP);
+      capRetire.setY(y2 + bh / 2 + CAPTION_GAP);
       return [
         this.stars,
         this.title('Paused', h * 0.25),
-        ...this.menuButton('Resume', h * 0.47, onResume, { tip: 'Back to it. Esc, P and Space do the same.' }),
+        ...this.menuButton('Resume', y1, onResume, { tip: 'Back to it. Esc, P and Space do the same.', height: bh }),
+        capResume,
         // Only resume is teal; reorient and retire are the quieter pair, as on the death screen (Max, 2026-11-26).
-        ...this.menuButton('reorient', h * 0.68, onRestart, { dx: -PAIR_OFFSET, quiet: true, tip: 'Give up this run and start over from orientation.' }),
+        ...this.menuButton('reorient', y2, onRestart, { dx: -PAIR_OFFSET, quiet: true, tip: 'Give up this run and start over from orientation.', height: bh }),
+        capReorient,
         // Max, 2026-11-25: "it should say resume reorient and retire".
-        ...this.exitButton(h * 0.68, PAIR_OFFSET, 'retire'),
+        ...this.exitButton(y2, PAIR_OFFSET, 'retire', bh),
+        capRetire,
         ...this.resumeCorner(onResume),
         ...this.buildOrb(),
         ...this.soundButton(),
@@ -948,8 +1007,15 @@ export class UIScene extends Phaser.Scene {
   }
 
   /** Leaves the game for the site. Sits to the right of another button, styled quieter. */
-  private exitButton(y: number, dx = PAIR_OFFSET, text = 'Exit to site') {
-    return this.menuButton(text, y, () => window.location.assign(SITE_URL), { dx, quiet: true, tip: 'Leave the game for the games page.' });
+  private exitButton(y: number, dx = PAIR_OFFSET, text = 'Exit to site', height?: number) {
+    return this.menuButton(text, y, () => window.location.assign(SITE_URL), { dx, quiet: true, tip: 'Leave the game for the games page.', height });
+  }
+
+  /** A small caption under a button, centred and wrapped to the button's width (see CAPTIONS). */
+  private caption(text: string, x: number, top: number, width: number) {
+    return this
+      .label(x, top, text, { fontSize: `${CAPTION_SIZE}px`, color: '#94a3b8', align: 'center', wordWrap: { width: width - 12 }, lineSpacing: 1 })
+      .setOrigin(0.5, 0);
   }
 
   private menuButton(
@@ -960,7 +1026,7 @@ export class UIScene extends Phaser.Scene {
   ) {
     const x = this.w / 2 + (opts.dx ?? 0);
     const width = opts.dx ? 180 : 200;
-    const btn = this.add.rectangle(x, y, width, opts.height ?? 56, 0x1e293b).setStrokeStyle(2, opts.quiet ? 0x475569 : 0x5eead4);
+    const btn = this.add.rectangle(x, y, width, opts.height ?? MENU_BUTTON_H, 0x1e293b).setStrokeStyle(2, opts.quiet ? 0x475569 : 0x5eead4);
     const label = this.label(x, y, text, { fontSize: '20px', color: opts.quiet ? '#cbd5e1' : '#f8fafc' }).setOrigin(0.5);
     this.makeButton(btn, action, opts.keepOpen);
     if (opts.tip) this.tip(btn, opts.tip);
