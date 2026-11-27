@@ -859,18 +859,14 @@ export class UIScene extends Phaser.Scene {
     const f: Focusable = { target: bubble, press: () => this.takeThought(i), plain: false, colour, width: 2, show: () => th.tip?.setText(u.tip.toLowerCase()) };
     this.focusables.push(f);
     let armed = false;
-    let focusedAtDown = -1;
     bubble.on('pointerdown', (p: Phaser.Input.Pointer) => {
       armed = p.button === 0 && this.time.now - this.menuOpenedAt > MENU_ARM_MS;
-      focusedAtDown = this.focused;
     });
     bubble.on('pointerout', () => (armed = false));
-    bubble.on('pointerup', (p: Phaser.Input.Pointer) => {
+    // One tap or click takes it (a second tap within the arm delay of a pick is ignored).
+    bubble.on('pointerup', () => {
       if (!armed) return;
       armed = false;
-      const at = this.focusables.indexOf(f);
-      // On a phone the first tap shows a choice's words; a tap on the one showing takes it.
-      if (p.wasTouch && focusedAtDown !== at) return this.focus(at);
       this.takeThought(i);
     });
     bubble.on('pointerover', (p: Phaser.Input.Pointer) => {
