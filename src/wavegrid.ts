@@ -37,6 +37,10 @@ export const RIPPLES = {
   shot: { strength: 3, fade: 2.8, move: 'out' },
   phase: { strength: 9, fade: 0, move: 'in', light: TRAIT_COLOURS.calm },
   brace: { strength: 6, fade: 0, move: 'stand', light: TRAIT_COLOURS.hard },
+  // The big pause's boom out of the core, one per class, lit in its colour. Phase's is the gentlest and lingers.
+  thinkHard: { strength: 9, fade: 0.8, move: 'out', light: TRAIT_COLOURS.hard },
+  thinkCalm: { strength: 7, fade: 0.45, move: 'out', light: TRAIT_COLOURS.calm },
+  thinkRage: { strength: 13, fade: 0.8, move: 'out', light: TRAIT_COLOURS.rage },
 } as const satisfies Record<string, RippleSpec>;
 export type RippleKind = keyof typeof RIPPLES;
 

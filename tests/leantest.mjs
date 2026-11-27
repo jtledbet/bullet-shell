@@ -1,6 +1,7 @@
 // Level-up cards lean toward the core's class, as the shop does (Max, 2026-11-26, as phase: "i didn't see a
 // single blue one on my first level up"): at least one card from its own tree, about 60% for the others.
-// Without a class, all alike. And the version shows on level-ups and the shop, not only the pause menu.
+// Without a class, all alike. (Since the big pause, its choices are dealt the same way.) And the version shows on
+// the think and the shop, not only the pause menu.
 import { open } from './cdp.mjs';
 
 const t = await open({ out: process.argv[2], port: 9394, url: 'http://127.0.0.1:5173/?fullres', width: 844, height: 390, dsf: 2 });
@@ -18,14 +19,18 @@ check('and calm cards are most of the deal (about two of three)', leaning.mean >
 const plain = await deals('null');
 check('without a class, no lean: about one in three cards is calm\'s, as before', plain.mean > 0.65 && plain.mean < 1.15 && plain.none > 60, plain);
 
-// The game's own level-up uses the core's class.
-const offered = await evaluate(`(() => { const s = ${G}; s.pendingLevels = 1; s.offerUpgrade(); return true; })()`).then(() => sleep(500))
-  .then(() => evaluate(`(${U}.menu?.list ?? []).filter(o => o.type === 'Rectangle' && o.strokeColor === 0x7dd3fc).length`));
-check('a real level-up as phase shows at least one blue card', offered >= 1, offered);
+// The game's own big pause uses the core's class: one level banked 30 s ago brings it.
+await evaluate(`(() => { const s = ${G}; s.pendingLevels = 1; s.bankedAt = s.elapsed - 30; return true; })()`);
+for (let i = 0; i < 60 && !(await evaluate(`(() => { const t = ${U}.thought; return !!t?.cloud && t.cloud.scale === 1; })()`)); i++) await sleep(100);
+const offered = await evaluate(`(${U}.thought?.bubbles ?? []).filter(b => b.list[0].strokeColor === 0x7dd3fc).length`);
+check('a real big pause as phase offers at least one blue choice', offered >= 1, offered);
 const version = await evaluate(`(${U}.menu?.list ?? []).find(o => o.type === 'Text' && o.text.startsWith('v') && o.text.includes(' · '))?.text ?? null`);
-check('the level-up shows the version', !!version, version);
-await shot('levelup-lean.png');
+check('the think shows the version', !!version, version);
+await shot('think-lean.png');
+// Its one pick, and the fight back.
 await sleep(500);
+await evaluate(`${U}.focusables[0].press()`);
+for (let i = 0; i < 40 && (await evaluate(`!!${G}.thinking`)); i++) await sleep(100);
 
 // The shop shows it too, at the bottom edge, clear of the next-wave button on a phone-sized screen.
 await evaluate(`(() => { const s = ${G}; ${U}.closeMenu?.(); s.frozen = false; s.openShop(); return true; })()`);

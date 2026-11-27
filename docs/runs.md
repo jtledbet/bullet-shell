@@ -46,8 +46,8 @@ Only what orientation decided:
   which is reapplied from the points.
 - **The mode**: bullet heaven (enemies don't shoot) or bullet hell (they do), as orientation ended.
 
-Everything else starts from zero, as on any new run: level 1, no experience, base stats (no upgrades, no shop
-purchases), 100 energy, an empty purse, no kills, the clock at 0:00, the first wave, the second wind
+Everything else starts from zero, as on any new run: level 1, no experience, no levels banked for a big pause,
+base stats (no upgrades, no shop purchases), 100 energy, an empty purse, no kills, the clock at 0:00, the first wave, the second wind
 unused, and the first power off cooldown.
 
 A resumed run also has its own small extra: about one in two hear an enemy say "you again..." once,

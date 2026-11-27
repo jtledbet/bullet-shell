@@ -190,6 +190,62 @@ const NOT_YET_QUIET = 30;
  * the first it knocks back can't believe it. Shown with labels off too, and long enough to read.
  */
 const CROWD_SAYS = { calm: 'who am i?', rage: "i'm scared", hard: "i could have sworn i'd hit him" } as const;
+/**
+ * The big pause (Max, 2026-11-26): level-ups bank while you fight, and now and then the core stops to think
+ * them all through at once, campfire style. It stops the action, but shouldn't feel as if it does. A think
+ * comes at THINK_BANK banked levels, or THINK_WAIT seconds after the first, whichever is first, once nothing
+ * else holds the game or bends its time (a power running, bullet time, a hit-stop, a menu, orientation).
+ * A boom out of the core (his "Goku") pushes every enemy away and clears their shots, with no damage. They
+ * stay stunned through the think and STUN_AFTER seconds more: dimmed, drifting, not chasing, shooting or
+ * hurting. Charmed ones are left alone (they're already yours). Then the world slows to THINK_SPEED, dimmed
+ * but never hidden, and a thought bubble rises from the core's head with the choices in it (UIScene.showThink).
+ * Each class booms and thinks in its own way and colour.
+ */
+const THINK_BANK = 3;
+const THINK_WAIT = 25;
+const THINK_SPEED = 0.05;
+/** Real seconds: the boom at full speed, then the world easing down to THINK_SPEED (and back up after). */
+const BOOM_SECONDS = 0.45;
+const THINK_EASE = 0.4;
+/** World seconds the enemies stay stunned once the think is over. */
+const STUN_AFTER = 1.5;
+/** How fast a stunned enemy's push runs out (per world second), how dim it is, and how fast phase's turn (degrees a second). */
+const STUN_DRAG = 3.2;
+const STUN_ALPHA = 0.55;
+const STUN_SPIN = 70;
+/**
+ * Each class's boom: how far it throws an enemy at point blank and from BOOM_REACH out (world px, once its push
+ * has run out), and its ring's reach. Brace: an even, heavy shove, and a steel ring that stands at its reach
+ * like a wall through the think (nothing is left inside it). Phase: quiet; the core goes ghostly for a beat, a
+ * soft ring rolls out, enemies drift off turning, their shots fade. Rage: loud; enemies hurled far, the grid jolts.
+ */
+const BOOM_REACH = 700;
+const BOOMS = {
+  hard: { near: 360, far: 180, ring: 230 },
+  calm: { near: 240, far: 120, ring: 380 },
+  rage: { near: 620, far: 300, ring: 520 },
+} as const;
+/** How long (world s) a boom's ring takes to reach its edge, and how long brace's wall takes to fade once the think ends. */
+const BOOM_RING_SECONDS = { hard: 0.25, calm: 0.9, rage: 0.35 } as const;
+const WALL_FADE = 0.4;
+/** Phase's boom: how long the core stays ghostly (world s), and how faint it goes. */
+const GHOST_BEAT_SECONDS = 0.6;
+const GHOST_BEAT_ALPHA = 0.3;
+/**
+ * The core's words as it starts to think (Max, 2026-11-26: "now what", and "only a few for now" with character
+ * per class; "we're character building here"). Brace is pragmatic and lucky, takes a lot of heat and is okay;
+ * phase is clever and elusive; rage swears. Never the same line twice in a row.
+ */
+const THINK_LINES = {
+  hard: ['now what', 'still standing. now what', "that should've hurt", 'lucky again. okay, next'],
+  calm: ['now what', 'where was i', 'they never see me leave', 'i have an idea'],
+  rage: ['now what', '$*%@', 'more', "who's next"],
+  none: ['now what'],
+} as const;
+/** While it thinks, the core sits this far below the middle of the view (a share of its height), leaving the top for the bubble. */
+const THINK_LOW = 0.29;
+/** How quickly the camera eases there and back (per real second). */
+const THINK_CAMERA_RATE = 8;
 const CROWD_SAYS_CHANCE = 0.2;
 const CROWD_SAYS_QUIET = 30;
 const CROWD_SAYS_SECONDS = 2.5;
@@ -564,6 +620,8 @@ export interface HudState {
   hell: boolean;
   /** The right-click ability: which trait drives it and how recharged it is (1 = ready). Null without traits. */
   ability: { trait: Trait; charge: number } | null;
+  /** Levels banked for the next big pause: a pip each by the experience strip. */
+  banked: number;
 }
 
 /** What the shop screen shows. */
@@ -657,8 +715,22 @@ export class GameScene extends Phaser.Scene {
   /** The lull's last seconds, counted under the core. */
   private countdown!: Phaser.GameObjects.Text;
   private invuln = 0;
+  /** Levels banked for the next big pause, and when (run seconds) the first of them came. */
   private pendingLevels = 0;
-  /** True whenever play is halted: pause, level-up, or game over. */
+  private bankedAt = 0;
+  /**
+   * The big pause under way, or null: the class it's in, real seconds since the boom, whether the bubble is
+   * up, real seconds into its closing (-1 until then), and the world's speed now.
+   */
+  private thinking: { trait: Trait | null; t: number; open: boolean; closing: number; speed: number } | null = null;
+  /** The last line the core thought, so the next differs. */
+  private thinkLine = '';
+  /** The boom's ring in the world: its class, colour, reach, age (world s), and how long since the think ended (-1 while it runs). */
+  private boomRing: { trait: Trait | null; colour: number; reach: number; age: number; after: number } | null = null;
+  private boomFx!: Phaser.GameObjects.Graphics;
+  /** Phase's boom: 1 as the core goes ghostly, easing back to 0. */
+  private ghostBeat = 0;
+  /** True whenever play is halted: pause, a menu or card, or game over. (A big pause slows the world instead.) */
   private frozen = false;
   private paused = false;
   /** Zoom that keeps the visible world area constant across screens; auto zoom multiplies it. */
@@ -813,6 +885,9 @@ export class GameScene extends Phaser.Scene {
     if (resume && starsOn()) this.setSpace(true);
     this.powerFx = this.add.graphics().setDepth(12);
     this.shieldFx = this.add.graphics().setDepth(12);
+    this.boomFx = this.add.graphics().setDepth(12);
+    this.thinking = this.boomRing = null;
+    this.bankedAt = this.ghostBeat = 0;
     this.rescued = false;
     this.shield = 0;
     this.charmFx = this.add.graphics().setDepth(4.2);
@@ -974,7 +1049,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private pauseGame() {
-    if (this.frozen) return;
+    // A big pause is a pause already: its bubble stays up (and the world is barely moving).
+    if (this.frozen || this.thinking) return;
     devLog('game: paused');
     this.frozen = this.paused = true;
     this.physics.pause();
@@ -1008,29 +1084,39 @@ export class GameScene extends Phaser.Scene {
     if (this.rotatePrompt.matches) return this.pauseGame();
     // Once per device, before anything moves: the heads-up about flashes.
     if (!warned() && this.headsUp()) return;
-    // Bullet time runs on real seconds; everything else on the world's, slowed while it lasts.
-    const dt = (delta / 1000) * this.bulletTime(delta / 1000);
+    // Bullet time and the big pause run on real seconds; everything else on the world's, slowed while they last.
+    const real = delta / 1000;
+    const dt = real * (this.thinking ? this.thinkTime(real) : this.bulletTime(real));
     // The run clock (and so difficulty) starts after the tutorial.
     if (!this.tutorial) this.elapsed += dt;
     else this.notes.seconds += dt;
     if (!this.tutorial && this.elapsed >= POWER_INTRO_DELAY && this.introducePower()) return;
+    if (!this.thinking && this.thinkDue()) this.startThink();
 
-    this.movePlayer(dt);
+    // While the core thinks, nothing fires, arrives or moves on its own: the world just drifts.
+    const held = this.thinking !== null;
+    if (held) this.drift(dt);
+    else this.movePlayer(dt);
     this.watchTutorial(dt);
     this.steerEnemies(dt);
-    this.pullGems();
     this.spinGems();
-    this.updateZoom(dt);
-    this.ageBullets(this.bullets, dt);
-    this.ageBullets(this.enemyBullets, dt);
-    this.ageFlares(dt);
-    this.enemiesShoot(dt);
-    this.fire(dt);
-    this.fireShotgun(dt);
-    this.fireFlare(dt);
+    this.drawBoom(dt);
+    if (!held) {
+      this.pullGems();
+      this.updateZoom(dt);
+      this.ageBullets(this.bullets, dt);
+      this.ageBullets(this.enemyBullets, dt);
+      this.ageFlares(dt);
+      this.enemiesShoot(dt);
+      this.fire(dt);
+      this.fireShotgun(dt);
+      this.fireFlare(dt);
+    }
     this.drawReticle(dt);
-    this.spawn(dt);
-    this.waves(dt);
+    if (!held) {
+      this.spawn(dt);
+      this.waves(dt);
+    }
     // Siphon's allowance refills steadily, up to one second's worth.
     const leechCap = this.stats.leech * LEECH_PER_SECOND;
     this.leechBudget = Math.min(leechCap, this.leechBudget + leechCap * dt);
@@ -1045,7 +1131,10 @@ export class GameScene extends Phaser.Scene {
     this.braceLeft = Math.max(0, this.braceLeft - dt);
     this.shield = Math.max(0, this.shield - dt);
     const flicker = this.invuln > 0 && Math.floor(this.invuln * 12) % 2 ? 0.35 : 1;
-    this.player.setAlpha(this.ghostAlpha() * flicker * (this.phaseLeft > 0 ? 0.35 : 1));
+    // Phase's boom: the core goes ghostly for a beat.
+    this.ghostBeat = Math.max(0, this.ghostBeat - dt / GHOST_BEAT_SECONDS);
+    const beat = 1 - (1 - GHOST_BEAT_ALPHA) * Math.sin((Math.PI / 2) * this.ghostBeat);
+    this.player.setAlpha(this.ghostAlpha() * flicker * (this.phaseLeft > 0 ? 0.35 : 1) * beat);
     this.drawHardEdge();
     this.drawCharmEdge();
     this.drawPowerArc(dt);
@@ -1194,6 +1283,7 @@ export class GameScene extends Phaser.Scene {
       tutorial: this.tutorial,
       hell: this.mode === 'hell',
       ability: this.abilityHud(),
+      banked: this.pendingLevels,
     };
   }
 
@@ -1556,6 +1646,8 @@ export class GameScene extends Phaser.Scene {
       hp,
       speed: Math.min(170, Phaser.Math.Between(70, 100) + this.elapsed * 0.3),
       knock: 0,
+      stun: 0,
+      spin: 0,
     });
   }
 
@@ -1565,6 +1657,7 @@ export class GameScene extends Phaser.Scene {
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
       if (!e.active) continue;
+      if (this.stunned(e, dt)) continue;
       // While knocked back, keep the shove velocity instead of chasing.
       const knock = e.getData('knock') as number;
       const mood = e.getData('mood') as Mood;
@@ -1583,6 +1676,25 @@ export class GameScene extends Phaser.Scene {
         }
       } else this.steerChaser(e, dt, mood);
     }
+  }
+
+  /**
+   * Stunned by a big pause's boom: its push runs down, it doesn't chase, and it shows dimmed (phase's turn
+   * slowly as they drift). The stun lasts through the think and STUN_AFTER after. Returns whether it's stunned.
+   */
+  private stunned(e: Sprite, dt: number) {
+    const stun = (e.getData('stun') as number) || 0;
+    if (stun <= 0) return false;
+    const left = stun - dt;
+    e.setData('stun', left);
+    if (left <= 0) {
+      e.setAlpha(1).setAngle(0);
+      return false;
+    }
+    (e.body as Phaser.Physics.Arcade.Body).velocity.scale(Math.exp(-STUN_DRAG * dt));
+    e.setAlpha(STUN_ALPHA);
+    e.angle += ((e.getData('spin') as number) || 0) * dt;
+    return true;
   }
 
   /** Comes straight at you, unless it has lost you: a charmed one drifts beside you, the others keep wandering the way they turned. */
@@ -2188,6 +2300,8 @@ export class GameScene extends Phaser.Scene {
   /** In the tutorial a sprite inside you is slowly absorbed; afterwards, contact hurts. */
   private onPlayerTouch(e: Sprite) {
     if (!this.tutorial) {
+      // A stunned one can't hurt you.
+      if (((e.getData('stun') as number) || 0) > 0) return;
       if (e.getData('charmed')) return this.takeIn(e);
       if (this.braceLeft > 0) this.braceShove(e);
       this.onPlayerHit();
@@ -2330,8 +2444,9 @@ export class GameScene extends Phaser.Scene {
       gentle: share('calm') * this.steep,
       dark: share('rage') * this.steep,
       stern: share('hard') * this.steep,
-      lookX: lx / len,
-      lookY: ly / len,
+      // While it thinks, it looks up into its thought.
+      lookX: this.thinking?.open ? 0 : lx / len,
+      lookY: this.thinking?.open ? -1 : ly / len,
       shut: this.absorbing,
     });
     this.absorbing = 0;
@@ -2480,7 +2595,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private useAbility() {
-    if (this.tutorial || this.frozen) return;
+    if (this.tutorial || this.frozen || this.thinking) return;
     const t = this.strongestTrait();
     if (!t) return;
     if (this.abilityCooldown > 0) return this.notYet();
@@ -2552,7 +2667,7 @@ export class GameScene extends Phaser.Scene {
       const e = obj as Sprite;
       if (!e.active) continue;
       let cd = (e.getData('shootCd') as number) - dt;
-      if (cd <= 0 && (e.getData('lost') as number) <= 0 && view.contains(e.x, e.y)) {
+      if (cd <= 0 && (e.getData('lost') as number) <= 0 && !((e.getData('stun') as number) > 0) && view.contains(e.x, e.y)) {
         cd = Phaser.Math.FloatBetween(...ENEMY_SHOT_GAP);
         const b = this.enemyBullets.get() as Sprite | null;
         if (b) {
@@ -2628,7 +2743,6 @@ export class GameScene extends Phaser.Scene {
       this.frozen = false;
       this.physics.resume();
       restHum(false);
-      if (this.pendingLevels > 0) this.offerUpgrade();
     });
   }
 
@@ -2857,34 +2971,215 @@ export class GameScene extends Phaser.Scene {
     restHum(false);
   }
 
+  /** Experience in; each level it fills is banked (with its chime) for the next big pause. The powers grow at once. */
   private gainXp(n: number) {
     this.xp += n;
+    let gained = false;
     while (this.xp >= this.xpToNext()) {
       this.xp -= this.xpToNext();
       this.level++;
+      if (this.pendingLevels === 0) this.bankedAt = this.elapsed;
       this.pendingLevels++;
+      gained = true;
     }
-    if (this.pendingLevels > 0 && !this.frozen) this.offerUpgrade();
+    if (!gained) return;
+    sfx.levelUp();
+    this.face.react('joy');
   }
 
-  private offerUpgrade() {
-    this.frozen = true;
+  /** Whether a big pause should start now (see THINK_BANK): levels banked, enough of them or long enough, and nothing else holding or bending time. */
+  private thinkDue() {
+    if (this.tutorial || this.pendingLevels === 0 || this.hp <= 0) return false;
+    if (this.pendingLevels < THINK_BANK && this.elapsed - this.bankedAt < THINK_WAIT) return false;
+    return this.phaseLeft <= 0 && this.braceLeft <= 0 && this.bulletLeft <= 0 && this.hitStop <= 0;
+  }
+
+  /** The big pause begins: physics holds (the world drifts by hand), the boom goes off, and the camera eases to put the core low. */
+  private startThink() {
+    const trait = this.strongestTrait();
+    this.thinking = { trait, t: 0, open: false, closing: -1, speed: 1 };
+    devLog(`game: big pause (${trait ?? 'no class'}, ${this.pendingLevels} banked)`);
     this.physics.pause();
-    this.ui.updateHud(this.hudState());
+    this.boom(trait);
+    // The camera centres on the core less this offset: centred above it, so the core sits low.
+    this.cameras.main.setFollowOffset(0, this.cameras.main.worldView.height * THINK_LOW);
     restHum(true);
-    sfx.levelUp();
-    this.ui.showLevelUp(rollUpgrades(3, this.stats, this.strongestTrait()), (upgrade) => {
-      upgrade.apply(this.stats, { heal: (n) => (this.hp = Math.min(this.stats.maxHp, this.hp + n)) });
-      this.face.react('joy');
-      this.pendingLevels--;
-      if (this.pendingLevels > 0) {
-        this.offerUpgrade();
-      } else {
-        this.frozen = false;
-        this.physics.resume();
-        restHum(false);
+  }
+
+  /**
+   * The boom out of the core: every enemy not charmed is pushed away and stunned, with no damage, and every
+   * enemy shot is gone. Each class's in its own way (see BOOMS), with its ring, its wave through the grid in
+   * its colour, its sound, and at most one glow at the core inside the flash limits.
+   */
+  private boom(trait: Trait | null) {
+    const p = this.player;
+    const kind = trait ?? 'hard';
+    const spec = BOOMS[kind];
+    const colour = trait ? TRAIT_COLOURS[trait] : CORE_WHITE;
+    for (const obj of this.enemies.getChildren()) {
+      const e = obj as Sprite;
+      if (!e.active || e.getData('charmed')) continue;
+      const d = Phaser.Math.Distance.Between(p.x, p.y, e.x, e.y);
+      let reach = Phaser.Math.Linear(spec.near, spec.far, Math.min(1, d / BOOM_REACH));
+      // Brace's wall: nothing is left inside it.
+      if (kind === 'hard') reach = Math.max(reach, spec.ring + 40 - d);
+      const away = d > 0.5 ? Phaser.Math.Angle.Between(p.x, p.y, e.x, e.y) : Math.random() * Math.PI * 2;
+      // With the stun's drag, a push of reach x drag comes to rest about `reach` further out.
+      this.physics.velocityFromRotation(away, reach * STUN_DRAG, (e.body as Phaser.Physics.Arcade.Body).velocity);
+      e.setData({ stun: Infinity, knock: 0, spin: kind === 'calm' ? Phaser.Math.FloatBetween(-1, 1) * STUN_SPIN : 0 });
+    }
+    for (const obj of this.enemyBullets.getChildren()) {
+      const b = obj as Sprite;
+      if (!b.active) continue;
+      if (kind !== 'calm') {
+        b.disableBody(true, true);
+        continue;
       }
+      // Phase's fade rather than pop.
+      b.disableBody(false, false);
+      this.tweens.add({ targets: b, alpha: 0, duration: 320, onComplete: () => b.disableBody(true, true).setAlpha(1) });
+    }
+    this.grid.ripple(p.x, p.y, kind === 'calm' ? 'thinkCalm' : kind === 'rage' ? 'thinkRage' : 'thinkHard');
+    if (kind === 'calm') {
+      this.ghostBeat = 1;
+      sfx.power('phase');
+    } else {
+      this.gridKick = BLAST_KICK_MS / 1000;
+      sfx.boom();
+      sfx.power(kind === 'rage' ? 'burst' : 'brace');
+      if (kind === 'rage') this.cameras.main.shake(220, 0.005);
+    }
+    this.boomRing = { trait, colour, reach: spec.ring, age: 0, after: -1 };
+    this.boomGlow(colour, kind === 'calm' ? FLASH_ALPHA * 0.6 : FLASH_ALPHA);
+  }
+
+  /** One soft glow at the core as it booms, no wider than FLASH_MAX_RADIUS nor brighter than FLASH_ALPHA, sharing the flares' gap. */
+  private boomGlow(colour: number, alpha: number) {
+    const now = this.game.loop.time / 1000;
+    if (now - this.flashAt < FLASH_GAP) return;
+    this.flashAt = now;
+    const full = (2 * FLASH_MAX_RADIUS) / (24 * T);
+    const glow = this.add.image(this.player.x, this.player.y, 'flare').setTint(colour).setDepth(6).setBlendMode(Phaser.BlendModes.ADD).setScale(full * 0.3).setAlpha(alpha);
+    this.tweens.add({ targets: glow, scale: full, alpha: 0, duration: 420, ease: 'Cubic.Out', onComplete: () => glow.destroy() });
+  }
+
+  /**
+   * The boom's ring, drawn each frame on world time (so it hangs in the slowed air). Brace's runs out to its reach
+   * and stands there, swaying a little, until the think ends, then fades. Phase's rolls out thin and soft; rage's fast and hard.
+   */
+  private drawBoom(dt: number) {
+    const g = this.boomFx.clear();
+    const r = this.boomRing;
+    if (!r) return;
+    r.age += dt;
+    if (!this.thinking && r.after < 0) r.after = 0;
+    else if (r.after >= 0) r.after += dt;
+    const p = this.player;
+    const kind = r.trait ?? 'hard';
+    const k = Math.min(1, r.age / BOOM_RING_SECONDS[kind]);
+    const out = 1 - (1 - k) * (1 - k) * (1 - k);
+    if (kind === 'hard') {
+      const fade = r.after < 0 ? 1 : 1 - r.after / WALL_FADE;
+      if (fade <= 0) return void (this.boomRing = null);
+      const sway = k < 1 ? 0 : 2.5 * Math.sin(r.age * 2.2);
+      g.lineStyle(k < 1 ? 7 : 5, r.colour, (k < 1 ? 0.9 : 0.7) * fade).strokeCircle(p.x, p.y, r.reach * out + sway);
+      return;
+    }
+    if (k >= 1) return void (this.boomRing = null);
+    const width = kind === 'calm' ? 1.5 : 4 * (1 - k) + 1.5;
+    g.lineStyle(width, r.colour, (kind === 'calm' ? 0.7 : 0.95) * (1 - k)).strokeCircle(p.x, p.y, r.reach * out);
+  }
+
+  /** While the core thinks, physics holds and the world drifts by hand at its slowed pace. (Bodies follow their sprites when it resumes.) */
+  private drift(dt: number) {
+    this.player.setVelocity(0, 0);
+    for (const group of [this.enemies, this.bullets, this.flares]) {
+      for (const obj of group.getChildren()) {
+        const s = obj as Sprite;
+        if (!s.active) continue;
+        const v = (s.body as Phaser.Physics.Arcade.Body).velocity;
+        s.x += v.x * dt;
+        s.y += v.y * dt;
+      }
+    }
+  }
+
+  /**
+   * The big pause's own clock, on real seconds: the boom at full speed, the world easing down to THINK_SPEED
+   * (and the bubble rising once it's there), holding, then easing back up once the last pick is made.
+   * The camera eases on the same real clock, whatever the frame rate. Returns the world's speed now.
+   */
+  private thinkTime(real: number) {
+    const th = this.thinking!;
+    th.t += real;
+    const lerp = 1 - Math.exp(-real * THINK_CAMERA_RATE);
+    this.cameras.main.setLerp(lerp, lerp);
+    const smooth = (k: number) => k * k * (3 - 2 * k);
+    let speed: number;
+    if (th.closing >= 0) {
+      th.closing += real;
+      const k = Math.min(1, th.closing / THINK_EASE);
+      speed = Phaser.Math.Linear(THINK_SPEED, 1, smooth(k));
+      if (k >= 1) return this.endThink();
+    } else {
+      const k = Phaser.Math.Clamp((th.t - BOOM_SECONDS) / THINK_EASE, 0, 1);
+      speed = Phaser.Math.Linear(1, THINK_SPEED, smooth(k));
+      if (k >= 1 && !th.open) this.openThink();
+    }
+    th.speed = speed;
+    this.time.timeScale = speed;
+    this.tweens.timeScale = speed;
+    return speed;
+  }
+
+  /** The thought bubble rises from the core's head, with the line and the first three choices (leaning to the class). */
+  private openThink() {
+    const th = this.thinking!;
+    th.open = true;
+    const lines: readonly string[] = THINK_LINES[th.trait ?? 'none'];
+    const fresh = lines.filter((l) => l !== this.thinkLine);
+    this.thinkLine = Phaser.Utils.Array.GetRandom(fresh.length ? fresh : [...lines]);
+    this.ui.updateHud(this.hudState());
+    this.ui.showThink({
+      trait: th.trait,
+      line: this.thinkLine,
+      picks: this.pendingLevels,
+      roll: () => rollUpgrades(3, this.stats, th.trait),
+      core: () => {
+        const v = this.cameras.main.worldView;
+        return { x: (this.player.x - v.x) / v.width, y: (this.player.y - v.y) / v.height, r: this.coreEdge() / v.height };
+      },
+      pick: (upgrade) => {
+        upgrade.apply(this.stats, { heal: (n) => (this.hp = Math.min(this.stats.maxHp, this.hp + n)) });
+        this.face.react('joy');
+        this.pendingLevels = Math.max(0, this.pendingLevels - 1);
+        this.ui.updateHud(this.hudState());
+      },
+      done: () => this.closeThink(),
     });
+  }
+
+  /** The last pick is made and the bubble has sunk back: the world eases back up, and the camera back to the core. */
+  private closeThink() {
+    const th = this.thinking;
+    if (!th || th.closing >= 0) return;
+    th.closing = 0;
+    this.cameras.main.setFollowOffset(0, 0);
+    restHum(false);
+  }
+
+  /** Back to the fight: full speed, physics on, the camera's usual easing; the stunned stay so a moment more. */
+  private endThink() {
+    this.thinking = null;
+    this.time.timeScale = 1;
+    this.tweens.timeScale = 1;
+    this.physics.resume();
+    this.cameras.main.setLerp(0.15, 0.15);
+    for (const obj of this.enemies.getChildren()) {
+      const e = obj as Sprite;
+      if (e.active && ((e.getData('stun') as number) || 0) > 0) e.setData('stun', STUN_AFTER);
+    }
+    return 1;
   }
 
   private gameOver() {

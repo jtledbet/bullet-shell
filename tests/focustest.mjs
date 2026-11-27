@@ -69,19 +69,20 @@ await mouse('mouseMoved', 5, 380, 'none');
 await evaluate(`${G}.resumeGame()`);
 await sleep(300);
 
-// Level-up cards from the keyboard: the first card has the focus (thicker, its own colour), D moves it, Enter picks.
-const picks = await evaluate(`import('/src/upgrades.ts').then(m => { const s = ${G}; const c = m.rollUpgrades(3, s.stats); window.__picked = null; s.ui.showLevelUp(c, (u) => { window.__picked = u.name; }); return c.map(u => u.name); })`);
+// The big pause's choices from the keyboard: the first has the focus (thicker, its own colour), D moves it, Enter takes it.
+const picks = await evaluate(`import('/src/upgrades.ts').then(m => { const s = ${G}; const c = m.rollUpgrades(3, s.stats); window.__picked = null; s.frozen = true; s.physics.pause();
+  s.ui.showThink({ trait: null, line: 'now what', picks: 1, roll: () => c, core: () => ({ x: 0.5, y: 0.79, r: 0.04 }), pick: (u) => { window.__picked = u.name; }, done: () => {} }); return c.map(u => u.name); })`);
 await sleep(700);
 const cards = () => evaluate(`(() => { const u = ${U}; return { focused: u.focused, widths: u.focusables.filter(f => !f.plain).map(f => f.target.lineWidth), colours: u.focusables.filter(f => !f.plain).map(f => f.target.strokeColor === f.colour) }; })()`);
 let c = await cards();
-check('level up: the first card has the focus, a thicker edge in its own colour', c.widths.length === 3 && c.widths[0] > c.widths[1] && c.colours.every(Boolean), c);
+check('think: the first choice has the focus, a thicker edge in its own colour', c.widths.length === 3 && c.widths[0] > c.widths[1] && c.colours.every(Boolean), c);
 await press(...D);
 await sleep(150);
 c = await cards();
-check('D: the second card', c.widths[1] > c.widths[0] && c.widths[1] > c.widths[2], c);
+check('D: the second choice', c.widths[1] > c.widths[0] && c.widths[1] > c.widths[2], c);
 await shot('cards-focus.png');
 await sleep(300);
 await press(...ENTER);
 await sleep(400);
-check('Enter: picks the second card', (await evaluate(`window.__picked`)) === picks[1], { picked: await evaluate(`window.__picked`), picks });
+check('Enter: takes the second choice', (await evaluate(`window.__picked`)) === picks[1], { picked: await evaluate(`window.__picked`), picks });
 t.done();

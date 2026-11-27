@@ -7,7 +7,7 @@ import { canFullscreen, toggleFullscreen } from '../fullscreen';
 import { devLog } from '../devlog';
 import { refreshMusic } from '../music';
 import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, setDevFlare, setDevShotgun, setLabels, setMuted, setStars, starsOn } from '../storage';
-import { POWER_NAMES, POWER_TIPS, TRAIT_COLOURS, type Trait } from '../traits';
+import { CORE_WHITE, POWER_NAMES, POWER_TIPS, TRAIT_COLOURS, type Trait } from '../traits';
 import type { HudState, MapState, ShopActions, ShopView } from './GameScene';
 import type { CardIcon, Upgrade } from '../upgrades';
 import { Starfield } from '../starfield';
@@ -43,13 +43,43 @@ const MENU_KEYS: Record<string, [number, number]> = {
 
 /** A button in the open menu: what it is, what pressing it does, and how it looks at rest. */
 interface Focusable {
-  target: Phaser.GameObjects.Rectangle;
+  target: Phaser.GameObjects.Shape;
   press: () => void;
-  /** Plain buttons go teal with the focus; cards (level-up and shop) keep their own colour and thicken. */
+  /** Plain buttons go teal with the focus; cards (the shop's, a think's choices) keep their own colour and thicken. */
   plain: boolean;
   colour: number;
   width: number;
+  /** Runs as it takes the focus (a think's choice shows its plain words). */
+  show?: () => void;
 }
+/** Behind a menu: the dimmed game. Menus hide it well; a big pause only dims it, tinted to the class. */
+interface MenuDim {
+  colour: number;
+  alpha: number;
+}
+const MENU_DIM: MenuDim = { colour: 0x020617, alpha: 0.75 };
+/**
+ * The big pause's thought bubble (see GameScene's THINK_BANK). Per class: the dim behind it (the fight shows
+ * through), the cloud's fill and edge, how wide its edge is, and how big its bumps are. Brace's is steady
+ * and solid; phase's thin and wispy, and it bobs; rage's ragged, and it trembles.
+ */
+const THINK_LOOK = {
+  hard: { dim: 0x0f141c, fill: 0x111827, edge: 3, bump: 1.25, ragged: 0 },
+  calm: { dim: 0x06142a, fill: 0x0b1626, edge: 1.5, bump: 0.75, ragged: 0 },
+  rage: { dim: 0x1c0610, fill: 0x1a0b10, edge: 2.5, bump: 1, ragged: 0.45 },
+  none: { dim: 0x020617, fill: 0x0f172a, edge: 2, bump: 1, ragged: 0 },
+} as const;
+const THINK_DIM_ALPHA = 0.42;
+/** The trail of dots from the core's head up to the cloud: room kept for it (px), and the dots' radii from the head up. */
+const THINK_TRAIL = 36;
+const THINK_DOTS = [3.5, 6, 9];
+/** A choice bubble's size bounds (diameter, px), and the gap between them. */
+const THINK_CHOICE_MIN = 96;
+const THINK_CHOICE_MAX = 168;
+const THINK_CHOICE_GAP = 14;
+/** The cloud rising (ms), and sinking back into the head after the last pick. */
+const THINK_RISE_MS = 220;
+const THINK_SINK_MS = 280;
 /** The HUD is hidden during the tutorial, then snaps in when the fight starts. */
 const HUD_SNAP_MS = 140;
 /** The build orb at the foot of the live game's pause menu: ember-warm, leading to the preview build. */
@@ -127,6 +157,41 @@ interface CardFace {
   icon?: CardIcon;
 }
 
+/** What a big pause's think needs from the game (GameScene.openThink). */
+export interface ThinkSpec {
+  trait: Trait | null;
+  /** The core's line, already chosen. */
+  line: string;
+  /** How many picks: the levels banked. */
+  picks: number;
+  /** Three fresh choices, leaning to the class. */
+  roll: () => Upgrade[];
+  /** Where the core is: shares of the view across and down, and its radius as a share of the view's height. */
+  core: () => { x: number; y: number; r: number };
+  /** A choice taken: the game applies it. */
+  pick: (u: Upgrade) => void;
+  /** The last pick made and the bubble gone. */
+  done: () => void;
+}
+
+/**
+ * The bumps round a thought cloud's body (x, y, w, h): circles of radius r centred along its edges, about 1.6 r
+ * apart. `ragged` (0..1) varies their sizes, the same way every time, so a rebuilt cloud doesn't flicker.
+ */
+function cloudBumps(x: number, y: number, w: number, h: number, r: number, ragged: number) {
+  const out: { x: number; y: number; r: number }[] = [];
+  let k = 0;
+  const size = () => {
+    const n = Math.sin(++k * 12.9898) * 43758.5453;
+    return r * (1 + ragged * 2 * (n - Math.floor(n) - 0.5));
+  };
+  const nx = Math.max(2, Math.round(w / (r * 1.6)));
+  const ny = Math.max(1, Math.round(h / (r * 1.6)));
+  for (let i = 0; i <= nx; i++) out.push({ x: x + (w * i) / nx, y, r: size() }, { x: x + (w * i) / nx, y: y + h, r: size() });
+  for (let j = 1; j < ny; j++) out.push({ x, y: y + (h * j) / ny, r: size() }, { x: x + w, y: y + (h * j) / ny, r: size() });
+  return out;
+}
+
 /** An explanation, plain or with a bold title over it. */
 type TipText = string | { title: string; text: string };
 
@@ -199,6 +264,24 @@ export class UIScene extends Phaser.Scene {
   /** Rebuilds the open menu's contents for the current screen size. */
   private menuBuild?: () => Phaser.GameObjects.GameObject[];
   private menuOpenedAt = 0;
+  private menuDim: MenuDim = MENU_DIM;
+  /**
+   * The big pause's think while it's up: what the game asked for, the choices showing, picks made, whether its
+   * cloud has risen yet and is sinking now, and the cloud (with the trail and the line) for its motion each frame.
+   */
+  private thought?: {
+    spec: ThinkSpec;
+    choices: Upgrade[];
+    done: number;
+    risen: boolean;
+    sinking: boolean;
+    cloud?: Phaser.GameObjects.Container;
+    trail?: Phaser.GameObjects.Graphics;
+    line?: Phaser.GameObjects.Text;
+    bubbles: Phaser.GameObjects.Container[];
+    tip?: Phaser.GameObjects.Text;
+    at: { x: number; y: number };
+  };
   /** Dev builds only: what the tutorial noticed. */
   private debugText?: Phaser.GameObjects.Text;
 
@@ -343,6 +426,7 @@ export class UIScene extends Phaser.Scene {
 
   update(_time: number, delta: number) {
     if (this.hint && this.sticks?.touched) this.dismissHint();
+    this.moveThought();
     // The shop's gem turns, like a coin seen edge-on; ones whose menu has closed drop out.
     if (this.spinners.length) {
       this.spinners = this.spinners.filter((g) => g.active);
@@ -406,6 +490,8 @@ export class UIScene extends Phaser.Scene {
 
     g.fillStyle(0x1e293b).fillRect(0, 0, w, 5);
     g.fillStyle(0x4ade80).fillRect(0, 0, (s.xp / s.xpNext) * w, 5);
+    // Levels banked for the next big pause: a pip each, just under the strip's start (no words).
+    for (let i = 0; i < Math.min(s.banked, 9); i++) g.fillCircle(PAD + 4 + i * 11, 13, 3);
 
     this.info.setText(`lv ${s.level}   ${clock(s.elapsed)}   ${s.kills} ${s.hell ? 'kills' : 'souls'}   ${s.gems} gems`);
     this.drawRadar(s.gemArrow);
@@ -635,8 +721,174 @@ export class UIScene extends Phaser.Scene {
     g.fillStyle(m.colour, 1).fillCircle(cx, cy, 2.5);
   }
 
-  showLevelUp(choices: Upgrade[], onPick: (u: Upgrade) => void) {
-    this.showCards('Level up!', choices, onPick);
+  /**
+   * The big pause's think (see GameScene's THINK_BANK): a thought bubble rising from the core's head, with the
+   * core's line, the choices inside it as smaller bubbles in their tree's colour, the picks left as dots, and the
+   * focused choice's plain words under them. The fight shows through around it, dimmed. Each pick floats into
+   * the core and three new choices come, until the bank is spent; then the cloud sinks back into the head.
+   * Desktop: hovering (or the keys) shows a choice's words, a click (or Enter) takes it. Phone: a tap shows a
+   * choice's words, and a tap on the one showing takes it.
+   */
+  showThink(spec: ThinkSpec) {
+    this.thought = { spec, choices: spec.roll(), done: 0, risen: false, sinking: false, bubbles: [], at: { x: 0, y: 0 } };
+    this.openMenu(() => this.thinkItems(), { colour: THINK_LOOK[spec.trait ?? 'none'].dim, alpha: THINK_DIM_ALPHA });
+  }
+
+  /** The think's cloud, laid out for the screen: as big as fits between the top and a trail's room above the core's head. */
+  private thinkItems(): Phaser.GameObjects.GameObject[] {
+    const th = this.thought!;
+    const { spec } = th;
+    const { w, h } = this;
+    const look = THINK_LOOK[spec.trait ?? 'none'];
+    const colour = spec.trait ? TRAIT_COLOURS[spec.trait] : CORE_WHITE;
+    const core = spec.core();
+    const cx = core.x * w;
+    const head = (core.y - core.r) * h;
+    const bump = Phaser.Math.Clamp(h * 0.035, 9, 20) * look.bump;
+    const bottom = Math.max(200, head - THINK_TRAIL);
+    // Inside the body: the line, the choices (with room for their badges), the dots for picks left, two lines of plain words.
+    const dots = spec.picks > 1 ? 14 : 0;
+    const fixed = 10 + 26 + 14 + dots + 8 + 32 + 8;
+    const wide = Math.min(w - 2 * PAD, 640) - 2 * bump;
+    const d = Phaser.Math.Clamp(Math.min(bottom - 6 - 2 * bump - fixed, (wide - 2 * THINK_CHOICE_GAP - 40) / 3), THINK_CHOICE_MIN, THINK_CHOICE_MAX);
+    const bodyW = Math.min(wide, Math.max(3 * d + 2 * THINK_CHOICE_GAP + 40, 380));
+    const bodyH = fixed + d;
+    // The cloud hangs from its bottom middle, just above the trail, over the core (kept on screen).
+    const ax = Phaser.Math.Clamp(cx, PAD + bodyW / 2 + bump, w - PAD - bodyW / 2 - bump);
+    const ay = bottom;
+    const top = -bump - bodyH;
+    const g = this.add.graphics();
+    // Bumps all round the body. Its edge: every bump and the body a little larger in the class colour, then the fill over them, so only the outer line shows.
+    const bumps = cloudBumps(-bodyW / 2, top, bodyW, bodyH, bump, look.ragged);
+    const corner = Math.min(bump * 2, 24);
+    g.fillStyle(colour, 1);
+    for (const b of bumps) g.fillCircle(b.x, b.y, b.r + look.edge);
+    g.fillRoundedRect(-bodyW / 2 - look.edge, top - look.edge, bodyW + 2 * look.edge, bodyH + 2 * look.edge, corner);
+    g.fillStyle(look.fill, 1);
+    for (const b of bumps) g.fillCircle(b.x, b.y, b.r);
+    g.fillRoundedRect(-bodyW / 2, top, bodyW, bodyH, corner);
+    const line = this.label(0, top + 10, spec.line, { fontSize: '20px', fontStyle: 'bold', color: '#f8fafc' }).setOrigin(0.5, 0);
+    const tip = this
+      .label(0, top + 10 + 26 + 14 + d + 8 + dots, '', { fontSize: '12px', color: '#cbd5e1', align: 'center', wordWrap: { width: bodyW - 24 }, lineSpacing: 2 })
+      .setOrigin(0.5, 0);
+    th.tip = tip;
+    const cy = top + 10 + 26 + 14 + d / 2;
+    th.bubbles = th.choices.map((u, i) => this.thinkChoice(u, i, (i - (th.choices.length - 1) / 2) * (d + THINK_CHOICE_GAP), cy, d));
+    // The picks: a dot each, hollow once made.
+    const pips = this.add.graphics();
+    for (let i = 0; dots && i < spec.picks; i++) {
+      const x = (i - (spec.picks - 1) / 2) * 14;
+      const y = cy + d / 2 + 4 + dots / 2;
+      if (i < th.done) pips.lineStyle(1.5, colour, 0.8).strokeCircle(x, y, 3.5);
+      else pips.fillStyle(colour, 1).fillCircle(x, y, 4);
+    }
+    const cloud = this.add.container(ax, ay, [g, line, pips, tip, ...th.bubbles]);
+    th.cloud = cloud;
+    th.line = line;
+    th.at = { x: ax, y: ay };
+    // The trail: dots rising from the core's head to the cloud, bigger as they go.
+    const trail = this.add.graphics();
+    THINK_DOTS.forEach((r, i) => {
+      const k = (i + 1) / (THINK_DOTS.length + 1);
+      const x = Phaser.Math.Linear(cx, ax, k);
+      const y = Phaser.Math.Linear(head - 4, ay + bump * 0.4, k);
+      trail.fillStyle(colour, 1).fillCircle(x, y, r + look.edge).fillStyle(look.fill, 1).fillCircle(x, y, r);
+    });
+    th.trail = trail;
+    if (!th.risen) {
+      // It rises: the trail first, then the cloud swelling out of it.
+      th.risen = true;
+      trail.setAlpha(0);
+      cloud.setAlpha(0).setScale(0.5);
+      this.tweens.add({ targets: trail, alpha: 1, duration: 160 });
+      this.tweens.add({ targets: cloud, alpha: 1, scale: 1, delay: 120, duration: THINK_RISE_MS, ease: 'Back.Out' });
+    }
+    return [trail, cloud, this.versionLabel()];
+  }
+
+  /** One choice in the cloud: a round bubble in its tree's colour, its name and what it does, and its icon badge on top. */
+  private thinkChoice(u: Upgrade, i: number, x: number, y: number, d: number) {
+    const th = this.thought!;
+    const colour = u.trait ? TRAIT_COLOURS[u.trait] : CARD_PLAIN;
+    const big = d >= 140;
+    const bubble = this.add.circle(0, 0, d / 2, 0x1e293b).setStrokeStyle(2, colour);
+    const name = this.label(0, 0, u.name, { fontSize: big ? '15px' : '14px', fontStyle: 'bold', color: '#f8fafc', align: 'center', wordWrap: { width: d * 0.8 } }).setOrigin(0.5, 0);
+    const desc = this.label(0, 0, u.desc, { fontSize: big ? '13px' : '12px', color: hexOf(colour), align: 'center', wordWrap: { width: d * 0.76 }, lineSpacing: 1 }).setOrigin(0.5, 0);
+    // The words sit a little below the middle, clear of the badge.
+    const words = name.height + 3 + desc.height;
+    name.setY(4 - words / 2);
+    desc.setY(name.y + name.height + 3);
+    const group = this.add.container(x, y, [bubble, name, desc, ...this.cardBadge(0, -d / 2, u.icon, colour)]).setData('y', y);
+    bubble.setInteractive({ hitArea: new Phaser.Geom.Circle(d / 2, d / 2, d / 2), hitAreaCallback: Phaser.Geom.Circle.Contains, useHandCursor: true });
+    const f: Focusable = { target: bubble, press: () => this.takeThought(i), plain: false, colour, width: 2, show: () => th.tip?.setText(u.tip.toLowerCase()) };
+    this.focusables.push(f);
+    let armed = false;
+    let focusedAtDown = -1;
+    bubble.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      armed = p.button === 0 && this.time.now - this.menuOpenedAt > MENU_ARM_MS;
+      focusedAtDown = this.focused;
+    });
+    bubble.on('pointerout', () => (armed = false));
+    bubble.on('pointerup', (p: Phaser.Input.Pointer) => {
+      if (!armed) return;
+      armed = false;
+      const at = this.focusables.indexOf(f);
+      // On a phone the first tap shows a choice's words; a tap on the one showing takes it.
+      if (p.wasTouch && focusedAtDown !== at) return this.focus(at);
+      this.takeThought(i);
+    });
+    bubble.on('pointerover', (p: Phaser.Input.Pointer) => {
+      if (!p.wasTouch) this.focus(this.focusables.indexOf(f));
+    });
+    return group;
+  }
+
+  /** A choice taken: the game applies it, it floats into the core, and three new ones come (or, with the bank spent, the cloud sinks). */
+  private takeThought(i: number) {
+    const th = this.thought;
+    const u = th?.choices[i];
+    if (!th || !u || th.sinking) return;
+    sfx.click();
+    th.spec.pick(u);
+    th.done++;
+    const from = th.bubbles[i]?.getBounds();
+    const core = th.spec.core();
+    if (from) {
+      const mote = this.add.circle(from.centerX, from.centerY, from.width / 2, u.trait ? TRAIT_COLOURS[u.trait] : CARD_PLAIN, 0.7).setDepth(205);
+      this.tweens.add({ targets: mote, x: core.x * this.w, y: core.y * this.h, scale: 0.08, alpha: 0.2, duration: 380, ease: 'Cubic.In', onComplete: () => mote.destroy() });
+    }
+    if (th.done >= th.spec.picks) return this.sinkThought();
+    th.choices = th.spec.roll();
+    this.focusAt = null;
+    this.menuOpenedAt = this.time.now;
+    this.buildMenu();
+  }
+
+  /** The last pick made: the cloud sinks back into the core's head, then the game takes over again. */
+  private sinkThought() {
+    const th = this.thought!;
+    th.sinking = true;
+    if (th.cloud) this.tweens.add({ targets: th.cloud, scale: 0.2, alpha: 0, x: th.spec.core().x * this.w, y: th.at.y + THINK_TRAIL, duration: THINK_SINK_MS, ease: 'Cubic.In' });
+    if (th.trail) this.tweens.add({ targets: th.trail, alpha: 0, duration: THINK_SINK_MS });
+    this.time.delayedCall(THINK_SINK_MS, () => {
+      if (this.thought === th) this.thought = undefined;
+      this.closeMenu();
+      th.spec.done();
+    });
+  }
+
+  /** The cloud's motion while it's up: phase's bobs and its choices drift; rage's trembles, its line shaking. Brace's holds still. */
+  private moveThought() {
+    const th = this.thought;
+    if (!th?.cloud?.active || th.sinking) return;
+    const t = this.time.now;
+    if (th.spec.trait === 'rage') {
+      th.cloud.setPosition(th.at.x + Phaser.Math.FloatBetween(-0.8, 0.8), th.at.y + Phaser.Math.FloatBetween(-0.8, 0.8));
+      th.line?.setAngle(Phaser.Math.FloatBetween(-3, 3));
+    } else if (th.spec.trait === 'calm') {
+      th.cloud.y = th.at.y + Math.sin(t / 650) * 3;
+      th.bubbles.forEach((b, i) => (b.y = (b.getData('y') as number) + Math.sin(t / 820 + i * 2.1) * 2));
+    }
   }
 
   /** A row of cards under a title; picking one closes the screen. */
@@ -1079,7 +1331,8 @@ export class UIScene extends Phaser.Scene {
       .setOrigin(0.5);
   }
 
-  private openMenu(build: () => Phaser.GameObjects.GameObject[]) {
+  private openMenu(build: () => Phaser.GameObjects.GameObject[], dim: MenuDim = MENU_DIM) {
+    this.menuDim = dim;
     this.dismissHint();
     this.sticks?.reset();
     if (this.sticks) this.sticks.enabled = false;
@@ -1113,6 +1366,7 @@ export class UIScene extends Phaser.Scene {
     });
     const f = this.focusables[i];
     if (f) this.focusAt = { x: f.target.getBounds().centerX, y: f.target.getBounds().centerY };
+    f?.show?.();
   }
 
   /** Moves the focus to the nearest button in a direction (dx, dy), favouring ones straight that way. */
@@ -1149,7 +1403,7 @@ export class UIScene extends Phaser.Scene {
     if (!this.menuBuild) return;
     this.hideTip();
     this.menu?.destroy();
-    const dim = this.add.rectangle(0, 0, this.w, this.h, 0x020617, 0.75).setOrigin(0);
+    const dim = this.add.rectangle(0, 0, this.w, this.h, this.menuDim.colour, this.menuDim.alpha).setOrigin(0);
     this.focusables = [];
     this.menu = this.add.container(0, 0, [dim, ...this.menuBuild()]).setDepth(200);
     // The focus: where it was before a rebuild; on a fresh menu, the first card, else the first teal button.
@@ -1161,7 +1415,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   /** Fires only when a press both starts and ends on the button, after the arm delay. */
-  private makeButton(target: Phaser.GameObjects.Rectangle, action: () => void, keepOpen = false, card = false) {
+  private makeButton(target: Phaser.GameObjects.Shape, action: () => void, keepOpen = false, card = false) {
     let armed = false;
     // A keepOpen action rebuilds the menu itself.
     const press = () => {
