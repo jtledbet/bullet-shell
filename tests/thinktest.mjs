@@ -151,6 +151,8 @@ await tap(p2.x, p2.y);
 check('the last pick: the bubble sinks and the world comes back up to speed', await ended(), await think());
 const e1 = await think();
 check('back to the fight: full speed, physics on, nothing banked, no menu', e1.ts === 1 && e1.tws === 1 && !e1.phys && e1.banked === 0 && !e1.menu && !e1.thought && (await pips()) === 0, e1);
+const g1 = await evaluate(`(() => { const s = ${G}; const grace = s.invuln, hp = s.hp; s.onPlayerHit(); return { grace: +grace.toFixed(2), hurt: s.hp !== hp }; })()`);
+check("back from the think: a moment's grace, nothing hits", g1.grace > 0.8 && g1.grace <= 1.5 && !g1.hurt, g1);
 
 // The stunned stay so 1.5 s more: they can't hurt you, then it wears off.
 const after = await evaluate(`(() => { const s = ${G}; const c = __others[1]; s.stats.maxHp = s.hp = 100; s.invuln = 0;

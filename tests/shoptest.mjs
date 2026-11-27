@@ -48,15 +48,19 @@ const t = await open({ out: out + '-desktop', port: 9370, url: 'http://127.0.0.1
 
   // ---- The lull's last seconds: gems left on the ground fade, then the shop opens and they're gone. Purse keeps half.
   await evaluate(`(() => { const s = ${G}; s.gems.getChildren().forEach(g => g.disableBody(true, true)); s.purse = 100; s.stats.keepGems = 0.5;
-    for (let i = 0; i < 9; i++) s.dropGem(s.player.x + 2000 + i * 20, s.player.y); s.elapsed = 68.6; return true; })()`);
+    for (let i = 0; i < 9; i++) s.dropGem(s.player.x + 2000 + i * 20, s.player.y);
+    const b = s.enemyBullets.get(); b.enableBody(true, s.player.x + 900, s.player.y, true, true); b.body.velocity.set(0, 0); b.setData('life', 99);
+    s.elapsed = 68.6; return true; })()`);
   await sleep(700);
   const fading = await evaluate(`(() => { const s = ${G}; const g = s.gems.getChildren().find(o => o.active); return { alpha: g && +g.alpha.toFixed(2), lull: s.inLull(), elapsed: +s.elapsed.toFixed(2) }; })()`);
   check('in the lull\'s last two seconds the gems on the ground fade', fading.lull && fading.alpha < 0.9 && fading.alpha > 0, fading);
   for (let i = 0; i < 40 && !(await evaluate(`${G}.frozen`)); i++) await sleep(100);
   await sleep(500);
-  const opened = await evaluate(`(() => { const s = ${G}; return { frozen: s.frozen, purse: s.purse, ground: s.gems.getChildren().filter(g => g.active).length, offers: s.offers.length, elapsed: +s.elapsed.toFixed(2), shops: s.shops }; })()`);
+  const opened = await evaluate(`(() => { const s = ${G}; return { frozen: s.frozen, purse: s.purse, ground: s.gems.getChildren().filter(g => g.active).length, offers: s.offers.length, elapsed: +s.elapsed.toFixed(2), shops: s.shops,
+    shots: s.enemyBullets.getChildren().filter(b => b.active).length }; })()`);
   check('when the lull ends the game holds for the shop', opened.frozen && opened.shops === 1 && opened.elapsed >= 70 && opened.elapsed < 70.5, opened);
   check('the gems left behind are gone, and Purse kept half their worth (4 of 9)', opened.ground === 0 && opened.purse === 104, opened);
+  check('enemy shots in the air are gone when the shop opens', opened.shots === 0, opened);
   const texts = await menuTexts();
   check('the countdown is gone once the offers are up', !(await evaluate(`${G}.countdown.visible`)));
   check('the offers screen: four offers, the purse, a reroll and the next wave, and no "shop" title', opened.offers === 4 && !texts.some((x) => /shop/.test(x) && !/^v\d/.test(x)) && texts.includes('104 gems') && texts.includes('reroll · 5 gems') && texts.includes('next wave'), texts);
@@ -87,10 +91,11 @@ const t = await open({ out: out + '-desktop', port: 9370, url: 'http://127.0.0.1
   // ---- Next wave: the shop closes and the game goes on.
   p = await btnAt('next wave');
   await click(p.x, p.y); await sleep(400);
-  const after = await evaluate(`(() => { const s = ${G}; const t0 = s.elapsed; return { frozen: s.frozen, menu: !!${U}.menu, lull: s.inLull(), t0 }; })()`);
+  const after = await evaluate(`(() => { const s = ${G}; const t0 = s.elapsed, grace = s.invuln, hp = s.hp; s.onPlayerHit(); return { frozen: s.frozen, menu: !!${U}.menu, lull: s.inLull(), t0, grace: +grace.toFixed(2), hurt: s.hp !== hp }; })()`);
   await sleep(400);
   const t1 = await evaluate(`${G}.elapsed`);
   check('"next wave" closes the shop and the clock runs again, out of the lull', !after.frozen && !after.menu && !after.lull && t1 > after.t0, { after, t1 });
+  check("back from the shop: a moment's grace, nothing hits", after.grace > 0.8 && after.grace <= 1.5 && !after.hurt, after);
 
   // ---- The new items do what they say.
   const items = await evaluate(`(() => { const s = ${G}; const real = Math.random; Math.random = () => 0.99; const r = {};

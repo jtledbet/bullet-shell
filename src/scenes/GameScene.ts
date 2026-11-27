@@ -267,6 +267,8 @@ const PRESSURE_FULL = 25;
 const PRESSURE_ZOOM_RATE = 0.6;
 const CONTACT_DAMAGE = 10;
 const INVULN_SECONDS = 0.7;
+/** Back from the shop or a think, nothing hits the core for this long (it flickers, as after a hit): it was out of the action (Max, 2026-11-27). */
+const GRACE_SECONDS = 1.5;
 /** Hits grow harder as a run goes on: one more CONTACT_DAMAGE's worth every HIT_GROWTH_SECONDS. */
 const HIT_GROWTH_SECONDS = 240;
 /** On top of their steady toughening, enemies compound by TOUGHEN_RATE every TOUGHEN_SECONDS, so every run ends. */
@@ -2927,6 +2929,8 @@ export class GameScene extends Phaser.Scene {
       g.disableBody(true, true);
     }
     this.purse += Math.floor(left * this.stats.keepGems);
+    // Their shots in the air are gone too.
+    for (const obj of this.enemyBullets.getChildren()) (obj as Sprite).disableBody(true, true);
     this.shops++;
     this.rerolls = 0;
     this.offers = rollShop(SHOP_OFFERS, this.stats, this.strongestTrait());
@@ -2969,11 +2973,12 @@ export class GameScene extends Phaser.Scene {
     return true;
   }
 
-  /** "next wave": the game goes on where it stopped. */
+  /** "next wave": the game goes on where it stopped, with a moment's grace. */
   private closeShop() {
     this.frozen = false;
     this.physics.resume();
     restHum(false);
+    this.invuln = Math.max(this.invuln, GRACE_SECONDS);
   }
 
   /** Experience in; each level it fills is banked (with its chime) for the next big pause. The powers grow at once. */
@@ -3173,9 +3178,10 @@ export class GameScene extends Phaser.Scene {
     restHum(false);
   }
 
-  /** Back to the fight: full speed, physics on, the camera's usual easing; the stunned stay so a moment more. */
+  /** Back to the fight: full speed, physics on, the camera's usual easing; the stunned stay so a moment more, and the core has a moment's grace. */
   private endThink() {
     this.thinking = null;
+    this.invuln = Math.max(this.invuln, GRACE_SECONDS);
     this.time.timeScale = 1;
     this.tweens.timeScale = 1;
     this.physics.resume();
