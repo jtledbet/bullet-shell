@@ -183,6 +183,15 @@ const ARC_NUDGE_SECONDS = 0.35;
 const CORE_SAYS = { notYet: 'not yet' } as const;
 const NOT_YET_CHANCE = 0.2;
 const NOT_YET_QUIET = 30;
+/**
+ * A charmed enemy wonders "who am i?" (Max, 2026-11-26), as rarely as the core's "not yet": on about
+ * one phase in five, never twice within WHO_AM_I_QUIET seconds of play, one of those just charmed.
+ * Shown with labels off too, and long enough to read.
+ */
+const WHO_AM_I = 'who am i?';
+const WHO_AM_I_CHANCE = 0.2;
+const WHO_AM_I_QUIET = 30;
+const WHO_AM_I_SECONDS = 2.5;
 /** Damage numbers: how many at once, how far they rise, how long they last. Damage shows times ten (a base hit reads "10"). */
 const DAMAGE_POOL = 24;
 const DAMAGE_RISE = 26;
@@ -703,6 +712,8 @@ export class GameScene extends Phaser.Scene {
   /** The arc's swell when the power is pressed too early (1 fresh, 0 gone), and when the core last said "not yet" (run seconds). */
   private arcNudge = 0;
   private notYetAt = -Infinity;
+  /** When (run seconds) a charmed enemy last said "who am i?". */
+  private whoAmIAt = -Infinity;
   /** When (run seconds) an enemy will say "you again..." on this run; null if it won't (or already has). */
   private youAgainAt: number | null = null;
   /** Stars behind the run instead of the grid (the pause menu's option), drawn each frame. */
@@ -777,7 +788,7 @@ export class GameScene extends Phaser.Scene {
     this.heyed = false;
     this.abilityCooldown = this.phaseLeft = this.braceLeft = 0;
     this.charmLeft = this.gulp = this.reticleAlpha = this.arcFade = this.arcNudge = 0;
-    this.notYetAt = -Infinity;
+    this.notYetAt = this.whoAmIAt = -Infinity;
     if (DEV_FRESH_BULLET && !bulletForgotten) {
       bulletForgotten = true;
       setBulletSeen(false);
@@ -1679,10 +1690,12 @@ export class GameScene extends Phaser.Scene {
 
   /** Phasing: nearby enemies are charmed, farther ones lose you and wander off. They are themselves again a little after. */
   private loseEnemies() {
+    const charmed: Sprite[] = [];
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
       if (!e.active) continue;
       if (Phaser.Math.Distance.Between(e.x, e.y, this.player.x, this.player.y) < this.charmRadius()) {
+        charmed.push(e);
         e.setData({ lost: CHARM_SECONDS + this.stats.charmLonger + Phaser.Math.FloatBetween(0, 0.6), charmed: true, absorb: 0, caught: 0, spreads: CHARM_SPREADS });
         e.setTexture('enemy-charmed').clearTint();
         this.think(e, THOUGHTS.baffled, { critical: true });
@@ -1691,6 +1704,14 @@ export class GameScene extends Phaser.Scene {
         this.physics.velocityFromRotation(Math.random() * Math.PI * 2, (e.getData('speed') as number) * 0.4, (e.body as Phaser.Physics.Arcade.Body).velocity);
       }
     }
+    if (charmed.length) this.whoAmI(Phaser.Utils.Array.GetRandom(charmed));
+  }
+
+  /** Now and then, one just charmed wonders who it is now (see WHO_AM_I_CHANCE). */
+  private whoAmI(e: Sprite) {
+    if (this.elapsed - this.whoAmIAt < WHO_AM_I_QUIET || Math.random() >= WHO_AM_I_CHANCE) return;
+    this.whoAmIAt = this.elapsed;
+    this.think(e, WHO_AM_I, { critical: true, seconds: WHO_AM_I_SECONDS });
   }
 
   /** Bobs toward and away from you, drifting closer while far off. */

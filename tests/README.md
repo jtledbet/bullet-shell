@@ -60,6 +60,7 @@ hold the game mid-check. `abilitytest` and `tiptest` clear that to check the car
 | `showtest` | Gems: green with no class, a spin as they land, then the core's class colour (old and new); bullet time: not before 3 minutes, then the first blast slows the world to a fifth with the camera cut in and leaning toward it, a ring as big as rage's burst, easing back, once a run, and reset at game over; the pause menu's background option: grid by default, "background: stars" saved, the run in black space with stars and no grid, no waves or bullet time with stars, orientation keeps the grid |
 | `focustest` | Menus by mouse and keyboard: the pause menu opens with resume focused (the one teal button); WASD and the arrows move the focus; the mouse over a button moves it there; Enter presses it; a toggle keeps the focus; level-up cards thicken in their own colour, D moves along, Enter picks |
 | `flashtest` | A flare's flash stays easy on the eyes however strong the flare: one at a time (at most one every 0.4 s), half bright at most, no wider than 150 world px across the radius; a weak flare's glow still swells a little past its reach |
+| `whoamitest` | A charmed enemy now and then says "who am i?": on about one phase in five (a fixed roll), never twice within 30 s, one of those just charmed while the rest say "?", for 2.5 s, with labels off too |
 
 Two more are tools, not checks: `perftest` (frame times and where the time goes) and
 `flareshot` (a screenshot of a flare bursting).
