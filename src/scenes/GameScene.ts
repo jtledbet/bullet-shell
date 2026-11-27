@@ -12,6 +12,7 @@ import { baseStats, rollUpgrades, type Stats } from '../upgrades';
 import { priceOf, rerollPrice, rollShop, SHOP_OFFERS, type ShopItem } from '../shop';
 import { RIPPLES, WaveGrid, type RippleKind } from '../wavegrid';
 import { Starfield, STAR_LAYERS, STAR_SPAN } from '../starfield';
+import { thinkLines } from '../thinklines';
 
 type Sprite = Phaser.Physics.Arcade.Sprite;
 type Vec = Phaser.Math.Vector2;
@@ -231,17 +232,6 @@ const WALL_FADE = 0.4;
 /** Phase's boom: how long the core stays ghostly (world s), and how faint it goes. */
 const GHOST_BEAT_SECONDS = 0.6;
 const GHOST_BEAT_ALPHA = 0.3;
-/**
- * The core's words as it starts to think (Max, 2026-11-26: "now what", and "only a few for now" with character
- * per class; "we're character building here"). Brace is pragmatic and lucky, takes a lot of heat and is okay;
- * phase is clever and elusive; rage swears. Never the same line twice in a row.
- */
-const THINK_LINES = {
-  hard: ['now what', 'still standing. now what', "that should've hurt", 'lucky again. okay, next'],
-  calm: ['now what', 'where was i', 'i have an idea'],
-  rage: ['now what', '$*%@', 'more', "who's next"],
-  none: ['now what'],
-} as const;
 /** While it thinks, the core sits this far below the middle of the view (a share of its height), leaving the top for the bubble. */
 const THINK_LOW = 0.29;
 /** How quickly the camera eases there and back (per real second). */
@@ -3152,7 +3142,7 @@ export class GameScene extends Phaser.Scene {
   private openThink() {
     const th = this.thinking!;
     th.open = true;
-    const lines: readonly string[] = THINK_LINES[th.trait ?? 'none'];
+    const lines = thinkLines(th.trait);
     const fresh = lines.filter((l) => l !== this.thinkLine);
     this.thinkLine = Phaser.Utils.Array.GetRandom(fresh.length ? fresh : [...lines]);
     this.ui.updateHud(this.hudState());

@@ -11,14 +11,11 @@ import { open } from './cdp.mjs';
 const t = await open({ out: process.argv[2], port: 9397, url: 'http://127.0.0.1:5173/?fullres', width: 844, height: 390, mobile: true, touch: true });
 const { send, evaluate, sleep, check, shot, press, click, mouse, tap, G, U, uiPoint } = t;
 
-// The class's lines, as proposed (for Max's OK of the exact words), and the dim behind each class's bubble.
-const LINES = {
-  hard: ['now what', 'still standing. now what', "that should've hurt", 'lucky again. okay, next'],
-  calm: ['now what', 'where was i', 'i have an idea'],
-  rage: ['now what', '$*%@', 'more', "who's next"],
-};
+// The dim behind each class's bubble.
 const DIM = { hard: 0x0f141c, calm: 0x06142a, rage: 0x1c0610 };
 const COLOURS = await evaluate(`import('/src/traits.ts').then(m => m.TRAIT_COLOURS)`);
+// The lines each class may think, from the game's own list.
+const LINES = await evaluate(`import('/src/thinklines.ts').then(m => ({ hard: m.thinkLines('hard'), calm: m.thinkLines('calm'), rage: m.thinkLines('rage') }))`);
 const CARD_PLAIN = 0x5eead4;
 
 const waitFor = async (expr, ms = 3000) => {
