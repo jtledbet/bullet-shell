@@ -748,7 +748,8 @@ export class UIScene extends Phaser.Scene {
     const bottom = Math.max(200, head - THINK_TRAIL);
     // Inside the body: the line, the choices (with room for their badges), the dots for picks left, two lines of plain words.
     const dots = spec.picks > 1 ? 14 : 0;
-    const fixed = 10 + 26 + 14 + dots + 8 + 32 + 8;
+    // Under the line, room for the choices' badges above their bubbles.
+    const fixed = 10 + 26 + BADGE_R + BADGE_ROOM + dots + 8 + 32 + 8;
     const wide = Math.min(w - 2 * PAD, 640) - 2 * bump;
     const d = Phaser.Math.Clamp(Math.min(bottom - 6 - 2 * bump - fixed, (wide - 2 * THINK_CHOICE_GAP - 40) / 3), THINK_CHOICE_MIN, THINK_CHOICE_MAX);
     const bodyW = Math.min(wide, Math.max(3 * d + 2 * THINK_CHOICE_GAP + 40, 380));
@@ -769,10 +770,10 @@ export class UIScene extends Phaser.Scene {
     g.fillRoundedRect(-bodyW / 2, top, bodyW, bodyH, corner);
     const line = this.label(0, top + 10, spec.line, { fontSize: '20px', fontStyle: 'bold', color: '#f8fafc' }).setOrigin(0.5, 0);
     const tip = this
-      .label(0, top + 10 + 26 + 14 + d + 8 + dots, '', { fontSize: '12px', color: '#cbd5e1', align: 'center', wordWrap: { width: bodyW - 24 }, lineSpacing: 2 })
+      .label(0, top + 10 + 26 + BADGE_R + BADGE_ROOM + d + 8 + dots, '', { fontSize: '12px', color: '#cbd5e1', align: 'center', wordWrap: { width: bodyW - 24 }, lineSpacing: 2 })
       .setOrigin(0.5, 0);
     th.tip = tip;
-    const cy = top + 10 + 26 + 14 + d / 2;
+    const cy = top + 10 + 26 + BADGE_R + BADGE_ROOM + d / 2;
     th.bubbles = th.choices.map((u, i) => this.thinkChoice(u, i, (i - (th.choices.length - 1) / 2) * (d + THINK_CHOICE_GAP), cy, d));
     // The picks: a dot each, hollow once made.
     const pips = this.add.graphics();
@@ -814,9 +815,9 @@ export class UIScene extends Phaser.Scene {
     const bubble = this.add.circle(0, 0, d / 2, 0x1e293b).setStrokeStyle(2, colour);
     const name = this.label(0, 0, u.name, { fontSize: big ? '15px' : '14px', fontStyle: 'bold', color: '#f8fafc', align: 'center', wordWrap: { width: d * 0.8 } }).setOrigin(0.5, 0);
     const desc = this.label(0, 0, u.desc, { fontSize: big ? '13px' : '12px', color: hexOf(colour), align: 'center', wordWrap: { width: d * 0.76 }, lineSpacing: 1 }).setOrigin(0.5, 0);
-    // The words sit a little below the middle, clear of the badge.
+    // The words sit a little below the middle, clear of the badge; centred when they fill the bubble.
     const words = name.height + 3 + desc.height;
-    name.setY(4 - words / 2);
+    name.setY(Phaser.Math.Clamp((d * 0.8 - words) / 2, 0, 4) - words / 2);
     desc.setY(name.y + name.height + 3);
     const group = this.add.container(x, y, [bubble, name, desc, ...this.cardBadge(0, -d / 2, u.icon, colour)]).setData('y', y);
     bubble.setInteractive({ hitArea: new Phaser.Geom.Circle(d / 2, d / 2, d / 2), hitAreaCallback: Phaser.Geom.Circle.Contains, useHandCursor: true });
