@@ -50,6 +50,8 @@ const SOUND = [W - 32 - 60, 32 + 14];
 const PAUSE = [W - 32 - 22, 32 + 14];
 
 await send('Runtime.enable'); await send('Page.enable');
+// The heads-up about flashes (once per device) holds the game until it's clicked: count it as seen, as cdp.mjs does.
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { const k = 'bullet-shell:save:v1'; const s = JSON.parse(localStorage.getItem(k) || '{}') || {}; s.warned = true; localStorage.setItem(k, JSON.stringify(s)); } catch {}` });
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: +process.env.DSF || 1, mobile: true, screenOrientation: { type: 'landscapePrimary', angle: 90 } });
 await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 const G = `game.scene.getScene('game')`;

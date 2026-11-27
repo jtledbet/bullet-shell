@@ -44,6 +44,8 @@ const allLower = (arr) => arr.every((t) => t === t.toLowerCase());
 const infos = [];
 const TOUCH = !!process.env.TOUCH;
 await send('Runtime.enable'); await send('Page.enable');
+// The heads-up about flashes (once per device) holds the game until it's clicked: count it as seen, as cdp.mjs does.
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { const k = 'bullet-shell:save:v1'; const s = JSON.parse(localStorage.getItem(k) || '{}') || {}; s.warned = true; localStorage.setItem(k, JSON.stringify(s)); } catch {}` });
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: TOUCH, screenOrientation: { type: 'landscapePrimary', angle: 90 } });
 await send('Emulation.setTouchEmulationEnabled', { enabled: TOUCH, maxTouchPoints: 5 });
 await send('Page.navigate', { url: URL }); await sleep(4000);
