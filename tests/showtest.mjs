@@ -1,6 +1,5 @@
 // Looks from Max (2026-11-25 and 26): gems spin as they land and wear the core's class colour, and the
-// shop shows the same gem turning beside the purse; the pause menu's background option (the grid, or stars
-// behind the run); and bullet time: every blast slows the world a little, the first one a device ever sees
+// shop shows the same gem turning beside the purse; runs on the grid, stars behind the pause menu; and bullet time: every blast slows the world a little, the first one a device ever sees
 // gets the full cut (the camera in close, leaning toward it), and a shotgun hit, the barest hitch.
 import { open } from './cdp.mjs';
 
@@ -85,41 +84,20 @@ await sleep(300);
 b = await bt();
 check('game over mid-way: back to normal at once', mid.left > 0 && b.left === 0 && b.physics === 1 && b.timers === 1 && b.lean === 0, { mid, b });
 
-// ---- The background option: pause menu, top left. Stars: no grid, black space, stars; no waves, no bullet time.
+// ---- Runs are grid (Max, 2026-11-27: the background option is gone, the stars stay behind the pause menu).
 await evaluate(`(() => { const u = ${U}; u.introduced.add('rage'); u.introduced.add('calm'); ${G}.scene.restart({ resume: { mode: 'heaven', traits: { hard: 0, calm: 0, rage: 2 }, lastTrait: 'rage' } }); return true; })()`);
 await sleep(1200);
 await evaluate(`(() => { const s = ${G}; ${calm}; return true; })()`);
 const look = () => evaluate(`(() => { const s = ${G}; return { space: s.space, lines: s.grid.lines.visible, stars: s.stars.commandBuffer.length > 0, black: game.config.backgroundColor.color === 0 }; })()`);
-let l = await look();
-check('by default: the grid, no stars', !l.space && l.lines && !l.stars && !l.black, l);
+const l = await look();
+check('the run: the grid, no stars', !l.space && l.lines && !l.stars && !l.black, l);
 await evaluate(`${G}.pauseGame()`);
 await sleep(500);
-const texts = () => evaluate(`${U}.menu.list.filter(o => o.type === 'Text').map(o => o.text)`);
-check('the pause menu offers "background: grid"', (await texts()).includes('background: grid'), await texts());
-const spot = await evaluate(`(() => { const u = ${U}, o = u.menu.list.find(o => o.type === 'Text' && o.text === 'background: grid'), r = game.canvas.getBoundingClientRect(), k = u.cameras.main.zoom * r.width / game.canvas.width; return { x: r.left + o.x * k, y: r.top + o.y * k }; })()`);
-await click(spot.x, spot.y);
-await sleep(400);
-const saved = await evaluate(`import('/src/storage.ts').then(m => m.starsOn())`);
-check('tap it: "background: stars", saved', (await texts()).includes('background: stars') && saved === true, { texts: await texts(), saved });
+const texts = await evaluate(`${U}.menu.list.filter(o => o.type === 'Text').map(o => o.text)`);
+const backdrop = await evaluate(`(() => { const u = ${U}; return !!u.stars?.active && u.stars.commandBuffer.length > 0; })()`);
+check('the pause menu: stars behind it, no background or labels option', backdrop && texts.includes('resume') && !texts.some((x) => /^(background|labels)/.test(x)), { backdrop, texts });
 await evaluate(`${G}.resumeGame()`);
-await sleep(400);
-l = await look();
-check('the run: black space and stars, no grid', l.space && !l.lines && l.stars && l.black, l);
-await shot('stars.png');
-const ringsWithStars = await evaluate(`(() => { const s = ${G}; s.burst(); return { rings: s.grid.rings.length, left: s.bulletLeft }; })()`);
-check('with stars: no waves and no bullet time', ringsWithStars.rings === 0 && ringsWithStars.left === 0, ringsWithStars);
-await evaluate(`${G}.scene.restart({})`);
-await sleep(1000);
-l = await look();
-check('orientation keeps the grid, stars or not', !l.space && l.lines && !l.black, l);
-await evaluate(`(() => { const s = ${G}; s.endTutorial('absorbed'); return true; })()`);
 await sleep(300);
-l = await look();
-check('and once it ends, the stars come in', l.space && !l.lines && l.stars, l);
-await evaluate(`(() => { ${G}.setSpace(false); return import('/src/storage.ts').then(m => { m.setStars(false); return true; }); })()`);
-await sleep(200);
-l = await look();
-check('back to the grid: lines and navy again', !l.space && l.lines && !l.stars && !l.black, l);
 
 // `?dev`: the device forgets the first one on each load, so it can be seen again.
 await evaluate(`import('/src/storage.ts').then(m => { m.setBulletSeen(true); return true; })`);

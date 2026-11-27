@@ -6,7 +6,7 @@ import { pixelRatio } from '../display';
 import { canFullscreen, toggleFullscreen } from '../fullscreen';
 import { devLog } from '../devlog';
 import { refreshMusic } from '../music';
-import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, setDevFlare, setDevShotgun, setLabels, setMuted, setStars, starsOn } from '../storage';
+import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, setDevFlare, setDevShotgun, setMuted } from '../storage';
 import { CORE_WHITE, POWER_NAMES, POWER_TIPS, TRAIT_COLOURS, type Trait } from '../traits';
 import type { HudState, MapState, ShopActions, ShopView } from './GameScene';
 import type { CardIcon, Upgrade } from '../upgrades';
@@ -217,8 +217,6 @@ export class UIScene extends Phaser.Scene {
   /** Developer extra: the pause menu's shotgun switch was flipped. */
   onDevShotgun?: (on: boolean) => void;
   onDevFlare?: (on: boolean) => void;
-  /** The background option: stars (true) or the grid. */
-  onStars?: (on: boolean) => void;
   private ability!: Phaser.GameObjects.Container;
   private abilityGfx!: Phaser.GameObjects.Graphics;
   /** The power's name beside its button: always on desktop, and on phones when labels are on. */
@@ -1073,8 +1071,6 @@ export class UIScene extends Phaser.Scene {
         ...this.resumeCorner(onResume),
         ...this.buildOrb(),
         ...this.soundButton(),
-        ...this.labelsButton(),
-        ...this.backgroundButton(),
         ...(devOn() ? [...this.devShotgunButton(), ...this.devFlareButton()] : []),
         this.label(this.w / 2, h * 0.8, HEADS_UP, { fontSize: '11px', color: '#64748b', wordWrap: { width: Math.min(520, this.w - 2 * PAD) }, align: 'center' }).setOrigin(0.5, 0),
         this.versionLabel(),
@@ -1152,37 +1148,6 @@ export class UIScene extends Phaser.Scene {
     return [btn, label];
   }
 
-  /** Right of the sound button: name plates over the seeds and the power button, on or off. Saved. */
-  private labelsButton() {
-    const x = PAD + 60 + 130;
-    const y = PAD + 14;
-    const btn = this.add.rectangle(x, y, 120, 44, 0x1e293b).setStrokeStyle(2, 0x475569);
-    const label = this.label(x, y, labelsOn() ? 'Labels: on' : 'Labels: off', { fontSize: '16px', color: '#cbd5e1' }).setOrigin(0.5);
-    this.makeButton(btn, () => this.toggleLabels(), true);
-    this.tip(btn, 'With labels on, every seed and enemy shows what it is thinking, and your power is named when you use it.');
-    return [btn, label];
-  }
-
-  /** Right of the labels button: what's behind the run, the grid or stars (Max, 2026-11-25). Saved. */
-  private backgroundButton() {
-    const x = PAD + 260 + 85;
-    const y = PAD + 14;
-    const btn = this.add.rectangle(x, y, 170, 44, 0x1e293b).setStrokeStyle(2, 0x475569);
-    const label = this.label(x, y, starsOn() ? 'Background: stars' : 'Background: grid', { fontSize: '16px', color: '#cbd5e1' }).setOrigin(0.5);
-    this.makeButton(
-      btn,
-      () => {
-        setStars(!starsOn());
-        this.onStars?.(starsOn());
-        sfx.click();
-        if (this.menu) this.buildMenu();
-      },
-      true,
-    );
-    this.tip(btn, 'Behind the run: the grid, or stars.');
-    return [btn, label];
-  }
-
   /** Developer extra (only with `?dev`): right of the background button, the auto shotgun on or off. Saved, so every run starts with it. */
   private devShotgunButton() {
     const x = PAD + 60 + 440;
@@ -1219,12 +1184,6 @@ export class UIScene extends Phaser.Scene {
       true,
     );
     return [btn, label];
-  }
-
-  toggleLabels() {
-    setLabels(!labelsOn());
-    sfx.click();
-    if (this.menu) this.buildMenu();
   }
 
   /** Dev builds only: a small line at the top showing what the tutorial noticed. */

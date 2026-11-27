@@ -40,7 +40,8 @@ function read(): Save {
     return {
       muted: parsed?.muted === true,
       labels: parsed?.labels === true,
-      stars: parsed?.stars === true,
+      // The background option is gone (Max, 2026-11-27: grid for now), so runs start on the grid whatever was saved. setStars stays for the test scripts.
+      stars: false,
       bulletSeen: parsed?.bulletSeen === true,
       warned: parsed?.warned === true,
       best: validBest(parsed?.best),

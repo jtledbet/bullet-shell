@@ -999,7 +999,6 @@ export class GameScene extends Phaser.Scene {
     this.ui.onAbilityRequested = () => this.useAbility();
     this.ui.onDevShotgun = (on) => this.setAutoShotgun(on);
     this.ui.onDevFlare = (on) => this.setDevFlare(on);
-    this.ui.onStars = (on) => this.setSpace(on);
     if (devFlareOn()) this.setDevFlare(true);
     this.autoShotgun = false;
     if (devShotgunOn()) this.setAutoShotgun(true);
