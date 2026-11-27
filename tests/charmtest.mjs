@@ -51,10 +51,10 @@ const recoil = await evaluate(`new Promise(r => { const s = ${G}; const e = s.en
   const f = () => { if (!e.getData('charmed')) { const v = e.body.velocity, a = Math.atan2(v.y, v.x) - Math.atan2(e.y - s.player.y, e.x - s.player.x); return r({ speed: Math.round(Math.hypot(v.x, v.y)), away: Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 0.1 }); } if (++n < 60) requestAnimationFrame(f); else r(null); }; requestAnimationFrame(f); })`);
 check('a charm running out: it recoils from you first', recoil && recoil.speed === 150 && recoil.away, recoil);
 
-// Shoot one: the charm breaks.
+// Hit one (as the second wind's clear does): the charm breaks. Shots pass charmed enemies by (passtest).
 await evaluate(`(() => { const s = ${G}; const e = s.enemies.getChildren().find(o => o.active && o.getData('tag') === 1); s.strike(e, 1); })()`); await sleep(100);
 f = await foes();
-check('a shot breaks the charm on that one only', f.find((e) => e.tag === 1)?.charmed === false && f.find((e) => e.tag === 2)?.charmed === true, f);
+check('a hit breaks the charm on that one only (shots pass through: passtest)', f.find((e) => e.tag === 1)?.charmed === false && f.find((e) => e.tag === 2)?.charmed === true, f);
 
 // Auto-aim leaves charmed ones alone.
 check('auto-aim never picks a charmed enemy', await evaluate(`(() => { const s = ${G}; const e = s.nearestEnemy(Infinity); return !e || !e.getData('charmed'); })()`));

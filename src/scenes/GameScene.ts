@@ -871,12 +871,14 @@ export class GameScene extends Phaser.Scene {
     this.flares = this.physics.add.group({ defaultKey: 'flare', maxSize: 24 });
 
     this.physics.add.collider(this.enemies, this.enemies, (a, b) => this.spreadCharm(a as Sprite, b as Sprite));
-    this.physics.add.overlap(this.bullets, this.enemies, (b, e) => this.onBulletHit(b as Sprite, e as Sprite));
+    // Every shot of yours passes through a charmed enemy, aimed or not (Max, 2026-11-26: "Yes, all shots"). So do flares.
+    const uncharmed = (_s: unknown, e: unknown) => !(e as Sprite).getData('charmed');
+    this.physics.add.overlap(this.bullets, this.enemies, (b, e) => this.onBulletHit(b as Sprite, e as Sprite), uncharmed);
     this.physics.add.overlap(this.player, this.enemies, (_p, e) => this.onPlayerTouch(e as Sprite));
     this.physics.add.overlap(this.player, this.enemyBullets, (_p, b) => this.onEnemyBullet(b as Sprite));
     this.physics.add.overlap(this.player, this.gems, (_p, g) => this.onGem(g as Sprite));
     this.physics.add.overlap(this.player, this.motes, (_p, m) => this.onMote(m as Sprite));
-    this.physics.add.overlap(this.flares, this.enemies, (f) => this.burstFlare(f as Sprite));
+    this.physics.add.overlap(this.flares, this.enemies, (f) => this.burstFlare(f as Sprite), uncharmed);
 
     const cam = this.cameras.main;
     cam.setBackgroundColor('rgba(0,0,0,0)');
@@ -1389,7 +1391,7 @@ export class GameScene extends Phaser.Scene {
     let bestD = range * range;
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
-      // Charmed enemies are never picked: only a shot you aim yourself can hurt one.
+      // Charmed enemies are never picked: no shot of yours hurts one (they pass through).
       if (!e.active || e.getData('charmed') || (view && !view.contains(e.x, e.y))) continue;
       const d = Phaser.Math.Distance.Squared(e.x, e.y, this.player.x, this.player.y);
       if (d < bestD) {
@@ -1983,7 +1985,7 @@ export class GameScene extends Phaser.Scene {
       return true;
     }
     sfx.hit();
-    // A shot breaks a charm at once.
+    // A hit breaks a charm at once. (Shots and flares pass charmed enemies by; the second wind's clear still hits them.)
     if (e.getData('charmed')) {
       this.uncharm(e);
       e.setData('lost', 0);
@@ -2044,7 +2046,8 @@ export class GameScene extends Phaser.Scene {
     const damage = this.shotDamage() * FLARE_DAMAGE * this.stats.flarePower;
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
-      if (!e.active) continue;
+      // A flare's blast spares charmed enemies, as its flight does.
+      if (!e.active || e.getData('charmed')) continue;
       const d = Phaser.Math.Distance.Between(x, y, e.x, e.y);
       if (d > reach) continue;
       if (this.strike(e, damage)) continue;
