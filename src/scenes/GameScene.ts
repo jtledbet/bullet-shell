@@ -184,14 +184,15 @@ const CORE_SAYS = { notYet: 'not yet' } as const;
 const NOT_YET_CHANCE = 0.2;
 const NOT_YET_QUIET = 30;
 /**
- * A charmed enemy wonders "who am i?" (Max, 2026-11-26), as rarely as the core's "not yet": on about
- * one phase in five, never twice within WHO_AM_I_QUIET seconds of play, one of those just charmed.
- * Shown with labels off too, and long enough to read.
+ * The crowd speaks too, one line per class for now (Max, 2026-11-26), as rarely as the core's "not yet":
+ * on about one use of the power in five, never twice within CROWD_SAYS_QUIET seconds of play. Phase: one
+ * of those just charmed wonders who it is. Burst: one it threw off you but didn't kill is scared. Brace:
+ * the first it knocks back can't believe it. Shown with labels off too, and long enough to read.
  */
-const WHO_AM_I = 'who am i?';
-const WHO_AM_I_CHANCE = 0.2;
-const WHO_AM_I_QUIET = 30;
-const WHO_AM_I_SECONDS = 2.5;
+const CROWD_SAYS = { calm: 'who am i?', rage: "i'm scared", hard: "i could have sworn i'd hit him" } as const;
+const CROWD_SAYS_CHANCE = 0.2;
+const CROWD_SAYS_QUIET = 30;
+const CROWD_SAYS_SECONDS = 2.5;
 /** Damage numbers: how many at once, how far they rise, how long they last. Damage shows times ten (a base hit reads "10"). */
 const DAMAGE_POOL = 24;
 const DAMAGE_RISE = 26;
@@ -712,8 +713,9 @@ export class GameScene extends Phaser.Scene {
   /** The arc's swell when the power is pressed too early (1 fresh, 0 gone), and when the core last said "not yet" (run seconds). */
   private arcNudge = 0;
   private notYetAt = -Infinity;
-  /** When (run seconds) a charmed enemy last said "who am i?". */
-  private whoAmIAt = -Infinity;
+  /** When (run seconds) one of the crowd last spoke (CROWD_SAYS), and whether this brace's first knock-back will. */
+  private crowdSaidAt = -Infinity;
+  private braceSays = false;
   /** When (run seconds) an enemy will say "you again..." on this run; null if it won't (or already has). */
   private youAgainAt: number | null = null;
   /** Stars behind the run instead of the grid (the pause menu's option), drawn each frame. */
@@ -788,7 +790,8 @@ export class GameScene extends Phaser.Scene {
     this.heyed = false;
     this.abilityCooldown = this.phaseLeft = this.braceLeft = 0;
     this.charmLeft = this.gulp = this.reticleAlpha = this.arcFade = this.arcNudge = 0;
-    this.notYetAt = this.whoAmIAt = -Infinity;
+    this.notYetAt = this.crowdSaidAt = -Infinity;
+    this.braceSays = false;
     if (DEV_FRESH_BULLET && !bulletForgotten) {
       bulletForgotten = true;
       setBulletSeen(false);
@@ -1707,14 +1710,17 @@ export class GameScene extends Phaser.Scene {
         this.physics.velocityFromRotation(Math.random() * Math.PI * 2, (e.getData('speed') as number) * 0.4, (e.body as Phaser.Physics.Arcade.Body).velocity);
       }
     }
-    if (charmed.length) this.whoAmI(Phaser.Utils.Array.GetRandom(charmed));
+    if (charmed.length && this.crowdMay()) this.crowdSays(Phaser.Utils.Array.GetRandom(charmed), 'calm');
   }
 
-  /** Now and then, one just charmed wonders who it is now (see WHO_AM_I_CHANCE). */
-  private whoAmI(e: Sprite) {
-    if (this.elapsed - this.whoAmIAt < WHO_AM_I_QUIET || Math.random() >= WHO_AM_I_CHANCE) return;
-    this.whoAmIAt = this.elapsed;
-    this.think(e, WHO_AM_I, { critical: true, seconds: WHO_AM_I_SECONDS });
+  /** Whether the crowd may speak this time: about one use of a power in five, and not too soon after the last (see CROWD_SAYS). */
+  private crowdMay() {
+    return this.elapsed - this.crowdSaidAt >= CROWD_SAYS_QUIET && Math.random() < CROWD_SAYS_CHANCE;
+  }
+
+  private crowdSays(e: Sprite, trait: keyof typeof CROWD_SAYS) {
+    this.crowdSaidAt = this.elapsed;
+    this.think(e, CROWD_SAYS[trait], { critical: true, seconds: CROWD_SAYS_SECONDS });
   }
 
   /** Bobs toward and away from you, drifting closer while far off. */
@@ -2108,6 +2114,7 @@ export class GameScene extends Phaser.Scene {
     const p = this.player;
     const radius = this.burstRadius();
     const damage = this.shotDamage() * BURST_DAMAGE * (1 + BURST_DAMAGE_PER_LEVEL * (this.level - 1));
+    const thrown: Sprite[] = [];
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
       if (!e.active) continue;
@@ -2117,7 +2124,9 @@ export class GameScene extends Phaser.Scene {
       const away = Phaser.Math.Angle.Between(p.x, p.y, e.x, e.y);
       this.physics.velocityFromRotation(away, Phaser.Math.Linear(KNOCKBACK_MAX, KNOCKBACK_NEAR, d / radius), (e.body as Phaser.Physics.Arcade.Body).velocity);
       e.setData('knock', KNOCKBACK_SECONDS * 1.6);
+      thrown.push(e);
     }
+    if (thrown.length && this.crowdMay()) this.crowdSays(Phaser.Utils.Array.GetRandom(thrown), 'rage');
     for (const obj of this.enemyBullets.getChildren()) {
       const b = obj as Sprite;
       if (b.active && Phaser.Math.Distance.Between(p.x, p.y, b.x, b.y) <= radius) b.disableBody(true, true);
@@ -2428,6 +2437,9 @@ export class GameScene extends Phaser.Scene {
     this.physics.velocityFromRotation(away, KNOCKBACK_MAX, (e.body as Phaser.Physics.Arcade.Body).velocity);
     e.setData('knock', KNOCKBACK_SECONDS * 1.6);
     sfx.bump();
+    if (!this.braceSays) return;
+    this.braceSays = false;
+    this.crowdSays(e, 'hard');
   }
 
   /** A power new to this visit is explained on a card first, with the game held until the player is ready. Returns whether it did. */
@@ -2464,6 +2476,7 @@ export class GameScene extends Phaser.Scene {
       this.lastAbility = 'brace';
       // A wave in its colour holds still around the core while the brace lasts.
       this.grid.ripple(this.player.x, this.player.y, 'brace', { follow: this.player, life: this.braceLeft });
+      this.braceSays = this.crowdMay();
     } else {
       this.burst();
       this.lastAbility = 'burst';
