@@ -27,7 +27,7 @@ const waitFor = async (expr, ms = 3000) => {
 };
 const think = () => evaluate(`(() => { const s = ${G}, u = ${U}, th = s.thinking, t = u.thought;
   return { thinking: !!th, trait: th?.trait ?? null, open: !!th?.open, speed: th ? +th.speed.toFixed(3) : 1, ts: s.time.timeScale, tws: s.tweens.timeScale, phys: s.physics.world.isPaused,
-    banked: s.pendingLevels, level: s.level, hudBanked: s.hudState().banked, menu: !!u.menu, frozen: s.frozen, thought: !!t, done: t?.done ?? 0, picks: t?.spec.picks ?? 0, line: t?.line?.text ?? null,
+    banked: s.pendingLevels, level: s.level, hudBanked: s.hudState().banked, menu: !!u.menu, frozen: s.frozen, thought: !!t, done: t?.done ?? 0, picks: t?.spec.picks ?? 0, stack: t?.stack ?? null, line: t?.line?.text ?? null,
     focused: u.focused, tip: t?.tip?.text ?? null, choices: t?.choices.map(c => ({ name: c.name, tip: c.tip.toLowerCase(), trait: c.trait ?? null })) ?? [] }; })()`);
 // The HUD's pips for banked levels: its circles of radius 3 on the line y = 13.
 const pips = () => evaluate(`(() => { const b = ${U}.hud.commandBuffer; let n = 0; for (let i = 0; i + 3 < b.length; i++) if (b[i] === 0 && b[i + 2] === 13 && b[i + 3] === 3) n++; return n; })()`);
@@ -105,6 +105,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-6;
 check('the world runs at 1/20 while the core thinks, physics held', near(o1.speed, 0.05) && near(o1.ts, 0.05) && near(o1.tws, 0.05) && o1.phys, o1);
 check("the line is one of brace's", LINES.hard.includes(o1.line), o1.line);
 check('two banked: two picks', o1.picks === 2 && o1.done === 0 && o1.choices.length === 3, o1);
+check('one cloud behind it: one more pick to come', o1.stack === 1, o1);
 const pushed = await evaluate(`(() => { const s = ${G}; return { a: { charmed: !!__a.getData('charmed'), stun: __a.getData('stun') || 0 }, hp: s.hp === __hp,
   others: __others.map(e => ({ d: Math.hypot(e.x - s.player.x, e.y - s.player.y), a: Math.atan2(e.y - s.player.y, e.x - s.player.x), hp: e.getData('hp'), stunned: e.getData('stun') > 0, alpha: e.alpha })) }; })()`);
 const outward = pushed.others.every((o, i) => o.d > before.others[i].d + 100 && Math.abs(Phaser_wrap(o.a - before.others[i].a)) < 0.25);
@@ -145,7 +146,7 @@ await tap(p1.x, p1.y);
 await sleep(300);
 const tap2 = await think();
 check('and a second tap on it takes it: one pick made, three new choices', tap2.done === 1 && tap2.banked === 1 && tap2.thinking && tap2.choices.length === 3, tap2);
-check('the dots show one pick made, one left', await evaluate(`(() => { const t = ${U}.thought; return t.done === 1 && t.spec.picks === 2; })()`));
+check('the last pick: no cloud behind', tap2.stack === 0, tap2);
 await risen();
 const p2 = await bubbleAt(2);
 await tap(p2.x, p2.y);
@@ -191,7 +192,7 @@ const o2 = await think();
 check('the shots have faded and gone', await evaluate(`${G}.enemyBullets.getChildren().every(b => !b.active)`));
 check("the line is one of phase's", LINES.calm.includes(o2.line), o2.line);
 check("phase's shade behind it", (await evaluate(`${U}.menu.list.find(o => o.type === 'Rectangle').fillColor`)) === DIM.calm);
-check('three banked: three picks', o2.picks === 3 && o2.banked === 3, o2);
+check('three banked: three picks, two clouds behind', o2.picks === 3 && o2.banked === 3 && o2.stack === 2, o2);
 await shot('think-calm-1280.png');
 
 // Keys: D moves to the next choice and shows its words, Enter takes it.

@@ -77,6 +77,17 @@ const THINK_DOTS = [3.5, 6, 9];
 const THINK_CHOICE_MIN = 96;
 const THINK_CHOICE_MAX = 168;
 const THINK_CHOICE_GAP = 14;
+/**
+ * Each pick still to come after this one is a cloud behind it (at most THINK_STACK_MAX of them), up and to the right
+ * of the one in front by this share of a bump, so its bumps clear the front one's; each a little darker than the one
+ * in front (its fill times THINK_STACK_FILL).
+ */
+const THINK_STACK_SHIFT = 0.9;
+const THINK_STACK_FILL = 0.8;
+const THINK_STACK_MAX = 2;
+const THINK_STACK_EDGE = [0.7, 0.4];
+/** A pick made: the next cloud comes forward from behind, in this long. */
+const THINK_FORWARD_MS = 220;
 /** The cloud rising (ms), and sinking back into the head after the last pick. */
 const THINK_RISE_MS = 220;
 const THINK_SINK_MS = 280;
@@ -172,6 +183,12 @@ export interface ThinkSpec {
   pick: (u: Upgrade) => void;
   /** The last pick made and the bubble gone. */
   done: () => void;
+}
+
+/** A colour (0xRRGGBB) with each channel times k: below 1, darker. */
+function shade(c: number, k: number) {
+  const ch = (s: number) => Math.min(255, Math.round(((c >> s) & 255) * k)) << s;
+  return ch(16) | ch(8) | ch(0);
 }
 
 /**
@@ -279,6 +296,9 @@ export class UIScene extends Phaser.Scene {
     bubbles: Phaser.GameObjects.Container[];
     tip?: Phaser.GameObjects.Text;
     at: { x: number; y: number };
+    /** How many clouds wait behind the front one; set when a pick is made, so the next comes forward. */
+    stack?: number;
+    forward?: boolean;
   };
   /** Dev builds only: what the tutorial noticed. */
   private debugText?: Phaser.GameObjects.Text;
@@ -721,8 +741,9 @@ export class UIScene extends Phaser.Scene {
 
   /**
    * The big pause's think (see GameScene's THINK_BANK): a thought bubble rising from the core's head, with the
-   * core's line, the choices inside it as smaller bubbles in their tree's colour, the picks left as dots, and the
-   * focused choice's plain words under them. The fight shows through around it, dimmed. Each pick floats into
+   * core's line, the choices inside it as smaller bubbles in their tree's colour, a cloud behind it for each pick
+   * still to come after this one (Max, 2026-11-27: the dots were too subtle), and the focused choice's plain words
+   * under them. The fight shows through around it, dimmed. Each pick floats into
    * the core and three new choices come, until the bank is spent; then the cloud sinks back into the head.
    * Desktop: hovering (or the keys) shows a choice's words, a click (or Enter) takes it. Phone: a tap shows a
    * choice's words, and a tap on the one showing takes it.
@@ -744,22 +765,38 @@ export class UIScene extends Phaser.Scene {
     const head = (core.y - core.r) * h;
     const bump = Phaser.Math.Clamp(h * 0.035, 9, 20) * look.bump;
     const bottom = Math.max(200, head - THINK_TRAIL);
-    // Inside the body: the line, the choices (with room for their badges), the dots for picks left, two lines of plain words.
-    const dots = spec.picks > 1 ? 14 : 0;
+    // The clouds behind, one per pick still to come after this one. Room for as many as the think began with, above and
+    // to the right, so the cloud keeps its size and place from pick to pick.
+    const behind = Phaser.Math.Clamp(spec.picks - th.done - 1, 0, THINK_STACK_MAX);
+    const step = Math.round(bump * THINK_STACK_SHIFT);
+    const lift = Phaser.Math.Clamp(spec.picks - 1, 0, THINK_STACK_MAX) * step;
+    // Inside the body: the line, the choices (with room for their badges), two lines of plain words.
     // Under the line, room for the choices' badges above their bubbles.
-    const fixed = 10 + 26 + BADGE_R + BADGE_ROOM + dots + 8 + 32 + 8;
-    const wide = Math.min(w - 2 * PAD, 640) - 2 * bump;
-    const d = Phaser.Math.Clamp(Math.min(bottom - 6 - 2 * bump - fixed, (wide - 2 * THINK_CHOICE_GAP - 40) / 3), THINK_CHOICE_MIN, THINK_CHOICE_MAX);
+    const fixed = 10 + 26 + BADGE_R + BADGE_ROOM + 8 + 32 + 8;
+    const wide = Math.min(w - 2 * PAD, 640) - 2 * bump - lift;
+    const d = Phaser.Math.Clamp(Math.min(bottom - 6 - 2 * bump - fixed - lift, (wide - 2 * THINK_CHOICE_GAP - 40) / 3), THINK_CHOICE_MIN, THINK_CHOICE_MAX);
     const bodyW = Math.min(wide, Math.max(3 * d + 2 * THINK_CHOICE_GAP + 40, 380));
     const bodyH = fixed + d;
     // The cloud hangs from its bottom middle, just above the trail, over the core (kept on screen).
-    const ax = Phaser.Math.Clamp(cx, PAD + bodyW / 2 + bump, w - PAD - bodyW / 2 - bump);
+    const ax = Phaser.Math.Clamp(cx, PAD + bodyW / 2 + bump, w - PAD - bodyW / 2 - bump - lift);
     const ay = bottom;
     const top = -bump - bodyH;
     const g = this.add.graphics();
     // Bumps all round the body. Its edge: every bump and the body a little larger in the class colour, then the fill over them, so only the outer line shows.
     const bumps = cloudBumps(-bodyW / 2, top, bodyW, bodyH, bump, look.ragged);
     const corner = Math.min(bump * 2, 24);
+    // The clouds behind, the furthest first: the same cloud, its edge fainter the further back.
+    const backs: Phaser.GameObjects.Graphics[] = [];
+    for (let k = behind; k >= 1; k--) {
+      const b = this.add.graphics().setPosition(k * step, -k * step);
+      b.fillStyle(colour, THINK_STACK_EDGE[k - 1]);
+      for (const p of bumps) b.fillCircle(p.x, p.y, p.r + look.edge);
+      b.fillRoundedRect(-bodyW / 2 - look.edge, top - look.edge, bodyW + 2 * look.edge, bodyH + 2 * look.edge, corner);
+      b.fillStyle(shade(look.fill, THINK_STACK_FILL ** k), 1);
+      for (const p of bumps) b.fillCircle(p.x, p.y, p.r);
+      b.fillRoundedRect(-bodyW / 2, top, bodyW, bodyH, corner);
+      backs.push(b);
+    }
     g.fillStyle(colour, 1);
     for (const b of bumps) g.fillCircle(b.x, b.y, b.r + look.edge);
     g.fillRoundedRect(-bodyW / 2 - look.edge, top - look.edge, bodyW + 2 * look.edge, bodyH + 2 * look.edge, corner);
@@ -768,20 +805,20 @@ export class UIScene extends Phaser.Scene {
     g.fillRoundedRect(-bodyW / 2, top, bodyW, bodyH, corner);
     const line = this.label(0, top + 10, spec.line, { fontSize: '20px', fontStyle: 'bold', color: '#f8fafc' }).setOrigin(0.5, 0);
     const tip = this
-      .label(0, top + 10 + 26 + BADGE_R + BADGE_ROOM + d + 8 + dots, '', { fontSize: '12px', color: '#cbd5e1', align: 'center', wordWrap: { width: bodyW - 24 }, lineSpacing: 2 })
+      .label(0, top + 10 + 26 + BADGE_R + BADGE_ROOM + d + 8, '', { fontSize: '12px', color: '#cbd5e1', align: 'center', wordWrap: { width: bodyW - 24 }, lineSpacing: 2 })
       .setOrigin(0.5, 0);
     th.tip = tip;
     const cy = top + 10 + 26 + BADGE_R + BADGE_ROOM + d / 2;
     th.bubbles = th.choices.map((u, i) => this.thinkChoice(u, i, (i - (th.choices.length - 1) / 2) * (d + THINK_CHOICE_GAP), cy, d));
-    // The picks: a dot each, hollow once made.
-    const pips = this.add.graphics();
-    for (let i = 0; dots && i < spec.picks; i++) {
-      const x = (i - (spec.picks - 1) / 2) * 14;
-      const y = cy + d / 2 + 4 + dots / 2;
-      if (i < th.done) pips.lineStyle(1.5, colour, 0.8).strokeCircle(x, y, 3.5);
-      else pips.fillStyle(colour, 1).fillCircle(x, y, 4);
+    const front = this.add.container(0, 0, [g, line, tip, ...th.bubbles]);
+    const cloud = this.add.container(ax, ay, [...backs, front]);
+    th.stack = behind;
+    if (th.forward) {
+      // A pick made: the next cloud comes forward from behind.
+      th.forward = false;
+      front.setPosition(step, -step).setAlpha(0.6);
+      this.tweens.add({ targets: front, x: 0, y: 0, alpha: 1, duration: THINK_FORWARD_MS, ease: 'Cubic.Out' });
     }
-    const cloud = this.add.container(ax, ay, [g, line, pips, tip, ...th.bubbles]);
     th.cloud = cloud;
     th.line = line;
     th.at = { x: ax, y: ay };
@@ -860,6 +897,7 @@ export class UIScene extends Phaser.Scene {
     th.choices = th.spec.roll();
     this.focusAt = null;
     this.menuOpenedAt = this.time.now;
+    th.forward = true;
     this.buildMenu();
   }
 
