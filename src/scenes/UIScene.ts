@@ -51,6 +51,8 @@ interface Focusable {
   width: number;
   /** Runs as it takes the focus (a think's choice shows its plain words). */
   show?: () => void;
+  /** Draws its own focus instead of the edge (a think's choice): on, it's lit; any, something in the menu is. */
+  light?: (on: boolean, any: boolean) => void;
 }
 /** Behind a menu: the dimmed game. Menus hide it well; a big pause only dims it, tinted to the class. */
 interface MenuDim {
@@ -77,6 +79,16 @@ const THINK_DOTS = [3.5, 6, 9];
 const THINK_CHOICE_MIN = 96;
 const THINK_CHOICE_MAX = 168;
 const THINK_CHOICE_GAP = 14;
+/**
+ * A choice's fill, and the lit one's look: its fill this share of the way to its colour, its edge this wide, this
+ * much bigger, in this long; while one is lit the others fade to this.
+ */
+const THINK_CHOICE_FILL = 0x1e293b;
+const THINK_LIT_FILL = 0.3;
+const THINK_LIT_EDGE = 5;
+const THINK_LIT_SCALE = 1.08;
+const THINK_LIT_MS = 120;
+const THINK_UNLIT_ALPHA = 0.55;
 /**
  * Each pick still to come after this one is a cloud behind it (at most THINK_STACK_MAX of them), up and to the right
  * of the one in front by this share of a bump, so its bumps clear the front one's; each a little darker than the one
@@ -188,6 +200,12 @@ export interface ThinkSpec {
 /** A colour (0xRRGGBB) with each channel times k: below 1, darker. */
 function shade(c: number, k: number) {
   const ch = (s: number) => Math.min(255, Math.round(((c >> s) & 255) * k)) << s;
+  return ch(16) | ch(8) | ch(0);
+}
+
+/** Colour a moved k of the way (0..1) to colour b. */
+function mix(a: number, b: number, k: number) {
+  const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - k) + ((b >> s) & 255) * k) << s;
   return ch(16) | ch(8) | ch(0);
 }
 
@@ -745,8 +763,8 @@ export class UIScene extends Phaser.Scene {
    * still to come after this one (Max, 2026-11-27: the dots were too subtle), and the focused choice's plain words
    * under them. The fight shows through around it, dimmed. Each pick floats into
    * the core and three new choices come, until the bank is spent; then the cloud sinks back into the head.
-   * Desktop: hovering (or the keys) shows a choice's words, a click (or Enter) takes it. Phone: a tap shows a
-   * choice's words, and a tap on the one showing takes it.
+   * Desktop: hovering (or the keys) lights a choice and shows its words, a click (or Enter) takes it. Phone: nothing
+   * is lit at first; a tap lights a choice and shows its words, and a tap on the lit one takes it.
    */
   showThink(spec: ThinkSpec) {
     this.thought = { spec, choices: spec.roll(), done: 0, risen: false, sinking: false, bubbles: [], at: { x: 0, y: 0 } };
@@ -847,7 +865,7 @@ export class UIScene extends Phaser.Scene {
     const th = this.thought!;
     const colour = u.trait ? TRAIT_COLOURS[u.trait] : CARD_PLAIN;
     const big = d >= 140;
-    const bubble = this.add.circle(0, 0, d / 2, 0x1e293b).setStrokeStyle(2, colour);
+    const bubble = this.add.circle(0, 0, d / 2, THINK_CHOICE_FILL).setStrokeStyle(2, colour);
     const name = this.label(0, 0, u.name, { fontSize: big ? '15px' : '14px', fontStyle: 'bold', color: '#f8fafc', align: 'center', wordWrap: { width: d * 0.8 } }).setOrigin(0.5, 0);
     const desc = this.label(0, 0, u.desc, { fontSize: big ? '13px' : '12px', color: hexOf(colour), align: 'center', wordWrap: { width: d * 0.76 }, lineSpacing: 1 }).setOrigin(0.5, 0);
     // The words sit a little below the middle, clear of the badge; centred when they fill the bubble.
@@ -856,17 +874,29 @@ export class UIScene extends Phaser.Scene {
     desc.setY(name.y + name.height + 3);
     const group = this.add.container(x, y, [bubble, name, desc, ...this.cardBadge(0, -d / 2, u.icon, colour)]).setData('y', y);
     bubble.setInteractive({ hitArea: new Phaser.Geom.Circle(d / 2, d / 2, d / 2), hitAreaCallback: Phaser.Geom.Circle.Contains, useHandCursor: true });
-    const f: Focusable = { target: bubble, press: () => this.takeThought(i), plain: false, colour, width: 2, show: () => th.tip?.setText(u.tip.toLowerCase()) };
+    // Lit, it fills with its colour, its edge thickens and it swells; the others fade (Max, 2026-11-27: "make it obvious").
+    const light = (on: boolean, any: boolean) => {
+      bubble.setFillStyle(on ? mix(THINK_CHOICE_FILL, colour, THINK_LIT_FILL) : THINK_CHOICE_FILL).setStrokeStyle(on ? THINK_LIT_EDGE : 2, colour);
+      // (Its words go white on the lit fill, to stay readable.)
+      desc.setColor(on ? '#f8fafc' : hexOf(colour));
+      this.tweens.killTweensOf(group);
+      this.tweens.add({ targets: group, scale: on ? THINK_LIT_SCALE : 1, alpha: on || !any ? 1 : THINK_UNLIT_ALPHA, duration: THINK_LIT_MS, ease: 'Back.Out' });
+    };
+    const f: Focusable = { target: bubble, press: () => this.takeThought(i), plain: false, colour, width: 2, show: () => th.tip?.setText(u.tip.toLowerCase()), light };
     this.focusables.push(f);
     let armed = false;
+    let focusedAtDown = -1;
     bubble.on('pointerdown', (p: Phaser.Input.Pointer) => {
       armed = p.button === 0 && this.time.now - this.menuOpenedAt > MENU_ARM_MS;
+      focusedAtDown = this.focused;
     });
     bubble.on('pointerout', () => (armed = false));
-    // One tap or click takes it (a second tap within the arm delay of a pick is ignored).
-    bubble.on('pointerup', () => {
+    bubble.on('pointerup', (p: Phaser.Input.Pointer) => {
       if (!armed) return;
       armed = false;
+      const at = this.focusables.indexOf(f);
+      // On a phone the first tap lights a choice and shows its words; a tap on the lit one takes it.
+      if (p.wasTouch && focusedAtDown !== at) return this.focus(at);
       this.takeThought(i);
     });
     bubble.on('pointerover', (p: Phaser.Input.Pointer) => {
@@ -1355,7 +1385,8 @@ export class UIScene extends Phaser.Scene {
     this.focused = i;
     this.focusables.forEach((f, j) => {
       const on = j === i;
-      if (f.plain) f.target.setStrokeStyle(f.width, on ? FOCUS_TEAL : REST_GREY);
+      if (f.light) f.light(on, i >= 0);
+      else if (f.plain) f.target.setStrokeStyle(f.width, on ? FOCUS_TEAL : REST_GREY);
       else f.target.setStrokeStyle(on ? f.width + 2 : f.width, f.colour);
     });
     const f = this.focusables[i];
@@ -1400,12 +1431,14 @@ export class UIScene extends Phaser.Scene {
     const dim = this.add.rectangle(0, 0, this.w, this.h, this.menuDim.colour, this.menuDim.alpha).setOrigin(0);
     this.focusables = [];
     this.menu = this.add.container(0, 0, [dim, ...this.menuBuild()]).setDepth(200);
-    // The focus: where it was before a rebuild; on a fresh menu, the first card, else the first teal button.
+    // The focus: where it was before a rebuild; on a fresh menu, the first card, else the first teal button. A phone's
+    // think starts with nothing lit, so every choice takes two taps (the first lights it).
     const at = this.focusAt;
     const kept = at ? this.focusables.findIndex((f) => Math.hypot(f.target.getBounds().centerX - at.x, f.target.getBounds().centerY - at.y) < 2) : -1;
     const card = this.focusables.findIndex((f) => !f.plain);
     const teal = this.focusables.findIndex((f) => f.colour === FOCUS_TEAL);
-    this.focus(kept >= 0 ? kept : card >= 0 ? card : Math.max(0, teal));
+    const unlit = this.sys.game.device.input.touch && this.focusables.some((f) => f.light);
+    this.focus(kept >= 0 ? kept : unlit ? -1 : card >= 0 ? card : Math.max(0, teal));
   }
 
   /** Fires only when a press both starts and ends on the button, after the arm delay. */

@@ -27,9 +27,9 @@ const THINK = (U, G, names) => `import('/src/upgrades.ts').then(m => { const u =
   u.showThink({ trait: 'calm', line: 'now what', picks: 1, roll: () => cards, core: () => ({ x: 0.5, y: 0.79, r: 0.04 }), pick: () => {}, done: () => {} }); return true; })`;
 // What the thought shows: each choice's bubble and words, and the badge on its top edge.
 const READ_THINK = (U) => `(() => { const t = ${U}.thought; const hex = (n) => n.toString(16).padStart(6, '0');
-  return { lineBottom: Math.round(t.line.getBounds().bottom), cards: t.bubbles.map(b => { const [arc, ...rest] = b.list; const texts = rest.filter(o => o.type === 'Text');
+  return { lineBottom: Math.round(t.line.getBounds().bottom), cards: t.bubbles.map((b, i) => { const [arc, ...rest] = b.list; const texts = rest.filter(o => o.type === 'Text');
     const name = texts.find(o => o.style.fontStyle === 'bold'), desc = texts.find(o => o !== name); const ring = rest.find(o => o.type === 'Arc'), mark = rest.find(o => o.type === 'Image');
-    return { name: name && name.text, stroke: hex(arc.strokeColor), desc: desc && desc.style.color.slice(1), badgeTop: Math.round(b.getBounds().top),
+    return { name: name && name.text, lit: i === ${U}.focused, stroke: hex(arc.strokeColor), desc: desc && desc.style.color.slice(1), badgeTop: Math.round(b.getBounds().top),
       ring: ring ? { onTop: Math.abs(ring.y + arc.radius) < 0.5, stroke: hex(ring.strokeColor), alpha: ring.strokeAlpha } : null,
       mark: mark ? { key: mark.texture.key, tint: hex(mark.tintTopLeft), alpha: mark.alpha } : null }; }) }; })()`;
 
@@ -61,8 +61,8 @@ const run = async (w, h, port, phone) => {
   // (On screen every word is lowercase.)
   const want = { 'heavy rounds': ['rage', 'damage'], plating: ['hard', 'guard'], magnet: ['calm', 'pickup'] };
   const off = lv.cards.filter((c) => { const [tr, icon] = want[c.name] || []; const col = colours[tr];
-    return !(c.stroke === col && c.desc === col && c.ring && c.ring.stroke === col && c.mark && c.mark.key === 'icon-' + icon && c.mark.tint === col); });
-  check(`${tag} think: each choice in its tree's colour (bubble, line, badge, icon)`, lv.cards.length === 3 && off.length === 0, lv.cards);
+    return !(c.stroke === col && c.desc === (c.lit ? 'f8fafc' : col) && c.ring && c.ring.stroke === col && c.mark && c.mark.key === 'icon-' + icon && c.mark.tint === col); });
+  check(`${tag} think: each choice in its tree's colour (bubble, line, badge, icon; the lit one's line white)`, lv.cards.length === 3 && off.length === 0, lv.cards);
   check(`${tag} think: the badge sits on the bubble's top edge, clear of the core's line`, lv.cards.every((c) => c.ring && c.ring.onTop && c.badgeTop > lv.lineBottom), lv);
   await shot(`think${phone ? '-phone' : ''}.png`);
 

@@ -3,8 +3,9 @@
 // bullet time or pause is on, the core booms: every enemy not charmed is pushed away and stunned (no damage),
 // every enemy shot is gone, in the class's own way and colour, inside the flash limits. The world slows to 1/20,
 // dimmed lightly, the camera puts the core low, and a thought bubble rises from its head: the class's line and
-// three choices as bubbles in their trees' colours, one pick per banked level. Phone: one tap takes a choice
-// (a double tap takes only one). Desktop: hover or the keys show, a click or Enter takes. Then the world
+// three choices as bubbles in their trees' colours, one pick per banked level. Phone: nothing lit at first, a tap
+// lights a choice (filled, bigger, the rest fade) and shows its words, a tap on the lit one takes it. Desktop:
+// hover or the keys light one and show its words, a click or Enter takes. Then the world
 // comes back up to speed and the stunned stay so 1.5 s more.
 import { open } from './cdp.mjs';
 
@@ -136,17 +137,28 @@ const l1 = await layout();
 check('844x390: the bubble fits on screen above the core (low on screen), choices apart and readable', fits(l1), l1);
 await shot('think-hard-844.png');
 
-// Phone: one tap on a choice takes it, even one that isn't lit; a double tap takes only one.
+// Phone: nothing lit at first. A tap on a choice lights it and shows its words; a tap on the lit one takes it.
+// Each choice's look: its bubble's fill and edge, and its group's size and fade.
+const looks = () => evaluate(`${U}.thought.bubbles.map(b => ({ fill: b.list[0].fillColor, edge: b.list[0].lineWidth, scale: +b.scale.toFixed(2), alpha: +b.alpha.toFixed(2) }))`);
 const p1 = await bubbleAt(1);
 const tap0 = await think();
+const look0 = await looks();
+check('phone: nothing lit at first, no words under the choices', tap0.focused === -1 && tap0.tip === '' && tap0.done === 0 && tap0.banked === 2 && look0.every((l) => l.edge === 2 && l.scale === 1 && l.alpha === 1), { tap0, look0 });
 await tap(p1.x, p1.y);
+await sleep(400);
+const tap1 = await think();
+const look1 = await looks();
+check('the first tap on a choice lights it and shows its words, and takes nothing', tap1.focused === 1 && tap1.tip === tap0.choices[1].tip && tap1.done === 0 && tap1.banked === 2, tap1);
+check('lit: filled with its colour, a thicker edge, bigger; the others fade', look1[1].fill !== look0[1].fill && look1[1].edge === 5 && look1[1].scale > 1.05 && look1[1].alpha === 1 && [0, 2].every((j) => look1[j].alpha < 0.6 && look1[j].scale === 1), look1);
 await tap(p1.x, p1.y);
 await sleep(300);
-const tap1 = await think();
-check('phone: one tap on a choice not lit takes it: one pick made, three new choices', tap0.focused === 0 && tap0.done === 0 && tap0.banked === 2 && tap1.done === 1 && tap1.banked === 1 && tap1.thinking && tap1.choices.length === 3, { tap0, tap1 });
-check('the last pick: no cloud behind', tap1.stack === 0, tap1);
+const tap2 = await think();
+check('and a second tap on it takes it: one pick made, three new choices, none lit', tap2.done === 1 && tap2.banked === 1 && tap2.thinking && tap2.choices.length === 3 && tap2.focused === -1, tap2);
+check('the last pick: no cloud behind', tap2.stack === 0, tap2);
 await risen();
 const p2 = await bubbleAt(2);
+await tap(p2.x, p2.y);
+await sleep(250);
 await tap(p2.x, p2.y);
 check('the last pick: the bubble sinks and the world comes back up to speed', await ended(), await think());
 const e1 = await think();
@@ -253,6 +265,8 @@ await shot('think-hard-667.png');
 for (let k = 0; k < 3; k++) {
   await risen();
   const p = await bubbleAt(k % 3);
+  await tap(p.x, p.y);
+  await sleep(200);
   await tap(p.x, p.y);
   await sleep(200);
 }
