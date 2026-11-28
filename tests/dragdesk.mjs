@@ -1,6 +1,7 @@
 // dragtest's desktop half (1280x720, by mouse): paused, the power button and its name show over the menu; a mouse drag
 // moves them, inside the margin, the name flipping to the button's other side where there's no room; letting go on a
-// button presses nothing; in play a click there fires the power; the spot outlives a reload.
+// button presses nothing; the left half is open to it (no sticks); in play a click there fires the power; the spot
+// outlives a reload.
 import { open } from './cdp.mjs';
 
 const t = await open({ out: process.argv[2], port: 9399, url: 'http://127.0.0.1:5173/?fullres', width: 1280, height: 720, dsf: 1 });
@@ -69,6 +70,12 @@ if (fs) {
   check('desktop: let go with the pointer on the fullscreen button: no fullscreen, still paused', s.fsAsked === 0 && s.paused && s.menu, s);
 }
 await shot('desk-right-edge.png');
+
+// No sticks on desktop: the left half is open to it too.
+m = await power();
+await drag(m.px, m.py, 200, 400);
+m = await power();
+check('desktop: the left half is open to it', near(m, { x: 200, y: 400 }), m);
 
 // To its spot for play.
 const target = { x: 980, y: 560 };

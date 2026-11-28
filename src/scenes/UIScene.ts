@@ -103,6 +103,8 @@ const CORNER_REST_ALPHA = 0.2;
 const ABILITY_R = 22;
 /** How far the button reaches from its centre, its outer ring included: a dragged button keeps all of that inside the margin. */
 const ABILITY_RIM = ABILITY_R + 7;
+/** How far its press area reaches from its centre. */
+const ABILITY_HIT = ABILITY_R + 10;
 /**
  * The power button's depth. In play it sits just under the pause and fullscreen buttons, so a button dragged over them
  * can't cover them. On the pause menu it sits over everything there, the fullscreen button too, so a drag never ends on another button.
@@ -367,7 +369,7 @@ export class UIScene extends Phaser.Scene {
 
     // The ability button: tap (or right-click anywhere on desktop). Hidden until the core has a trait. On the pause menu, a press drags it instead.
     this.abilityGfx = this.add.graphics();
-    const abilityZone = this.add.circle(0, 0, ABILITY_R + 10, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    const abilityZone = this.add.circle(0, 0, ABILITY_HIT, 0x000000, 0.001).setInteractive({ useHandCursor: true });
     this.abilityZone = abilityZone;
     abilityZone.on('pointerdown', (p: Phaser.Input.Pointer) => {
       if (p.button !== 0) return;
@@ -629,12 +631,14 @@ export class UIScene extends Phaser.Scene {
 
   /**
    * The room the power button's centre can move in: the screen, less the margin and the button's own reach, so all of
-   * it stays on screen. A dragged spot is kept as shares of this, so it holds its place through a resize or a turn.
+   * it stays on screen. On phones only the right half, with all of its press area right of the middle: the left half
+   * is where the move thumb lands (Max, 2026-11-28: "it should remain on the right side"). A dragged spot is kept as
+   * shares of this, so it holds its place through a resize or a turn.
    */
   private powerRoom() {
-    const x = PAD + ABILITY_RIM;
-    const y = PAD + ABILITY_RIM;
-    return { x, y, w: Math.max(0, this.w - 2 * x), h: Math.max(0, this.h - 2 * y) };
+    const edge = PAD + ABILITY_RIM;
+    const x = this.sys.game.device.input.touch ? Math.max(edge, this.w / 2 + ABILITY_HIT) : edge;
+    return { x, y: edge, w: Math.max(0, this.w - edge - x), h: Math.max(0, this.h - 2 * edge) };
   }
 
   /** The power's name beside its button: on its left on phones, on its right on desktop; on the other side where there's no room. */
