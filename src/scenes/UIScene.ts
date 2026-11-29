@@ -105,9 +105,6 @@ const THINK_RISE_MS = 220;
 const THINK_SINK_MS = 280;
 /** The HUD is hidden during the tutorial, then snaps in when the fight starts. */
 const HUD_SNAP_MS = 140;
-/** The build orb at the foot of the live game's pause menu: ember-warm, leading to the preview build. */
-const ORB_SIZE = 26;
-const ORB_TO_NEXT = 0xffb866;
 /** The pause and fullscreen buttons show plainly for this long, then fade back so they don't cover the field. */
 const CORNER_AWAKE_MS = 3000;
 const CORNER_REST_ALPHA = 0.2;
@@ -278,7 +275,6 @@ export class UIScene extends Phaser.Scene {
   /** Desktop: hover areas over the health bar and the experience strip. */
   private hpZone?: Phaser.GameObjects.Zone;
   private xpZone?: Phaser.GameObjects.Zone;
-  private orb?: Phaser.GameObjects.Image;
   /** The stars behind the pause menu: where they sit, the layer they're drawn on (while it's open), and how far they've drifted. */
   private starfield = new Starfield();
   private stars?: Phaser.GameObjects.Graphics;
@@ -473,11 +469,6 @@ export class UIScene extends Phaser.Scene {
     if (this.stars?.active) {
       this.starTravel += (delta / 1000) * STAR_TRAVEL;
       this.starfield.draw(this.stars.clear(), this.w, this.h, this.starTravel);
-    }
-    // The build orb breathes.
-    if (this.orb?.active) {
-      const breath = (Math.sin(this.time.now / 520) + 1) / 2;
-      this.orb.setDisplaySize(ORB_SIZE + 5 * breath, ORB_SIZE + 5 * breath).setAlpha(0.7 + 0.3 * breath);
     }
   }
 
@@ -1133,7 +1124,6 @@ export class UIScene extends Phaser.Scene {
         ...this.exitButton(y2, PAIR_OFFSET, 'retire', bh),
         capRetire,
         ...this.resumeCorner(onResume),
-        ...this.buildOrb(),
         ...this.soundButton(),
         ...(devOn() ? [...this.devShotgunButton(), ...this.devFlareButton()] : []),
         this.label(this.w / 2, h * 0.8, HEADS_UP, { fontSize: '11px', color: '#64748b', wordWrap: { width: Math.min(520, this.w - 2 * PAD) }, align: 'center' }).setOrigin(0.5, 0),
@@ -1159,24 +1149,6 @@ export class UIScene extends Phaser.Scene {
     refreshMusic();
     sfx.click();
     if (this.menu) this.buildMenu();
-  }
-
-  /**
-   * A small glowing orb at the foot of the pause menu, on the live game only: it leads to the
-   * preview build (/next/). With labels on, it says so. The preview has none (Max's call): one
-   * there led back to the live game, dropping players out of fullscreen onto an older build.
-   */
-  private buildOrb() {
-    this.orb = undefined;
-    if (window.location.pathname.includes('/next/')) return [];
-    const x = this.w / 2;
-    const y = this.h - 30;
-    const zone = this.add.rectangle(x, y, 48, 48, 0x000000, 0.001);
-    this.orb = this.add.image(x, y, 'orb').setTint(ORB_TO_NEXT).setDisplaySize(ORB_SIZE, ORB_SIZE);
-    this.makeButton(zone, () => window.location.assign(new URL('next/', window.location.href).href));
-    this.tip(zone, 'The next build: newer, and less tested.');
-    const caption = labelsOn() ? [this.label(x + ORB_SIZE / 2 + 8, y, 'next', { fontSize: '13px', color: '#94a3b8' }).setOrigin(0, 0.5)] : [];
-    return [zone, this.orb, ...caption];
   }
 
   /** Frames per second, the size being drawn, and the graphics device doing it. */

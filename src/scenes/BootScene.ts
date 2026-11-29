@@ -43,14 +43,6 @@ export class BootScene extends Phaser.Scene {
       [1, 'rgba(255,255,255,0)'],
     ]);
 
-    // The pause menu's build orb: a soft white glow that takes a tint.
-    this.glow('orb', 16, [
-      [0, 'rgba(255,255,255,1)'],
-      [0.22, 'rgba(255,255,255,0.95)'],
-      [0.55, 'rgba(255,255,255,0.4)'],
-      [1, 'rgba(255,255,255,0)'],
-    ]);
-
     // A mote of energy an enemy sometimes leaves behind: the same stuff as the core.
     this.glow('mote', 12, [
       [0, 'rgba(255,255,255,1)'],
