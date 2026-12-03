@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { audioState, playCounts } from './audio';
 import { musicState } from './music';
-import { lowerQuality, pixelRatio } from './display';
+import { judgeSpeed, pixelRatio, sharpenText } from './display';
 import { canFullscreen, toggleFullscreen } from './fullscreen';
 import { FULLSCREEN } from './controls';
 import { startDevLog } from './devlog';
@@ -52,14 +52,12 @@ game.events.on(Phaser.Core.Events.POST_STEP, fit);
 // `?dev`: an on-page log of fullscreen, focus, size and error events (see devlog.ts).
 game.events.once(Phaser.Core.Events.READY, () => startDevLog(game));
 
-// A machine that can't keep up: when frames stay slow for several seconds, draw fewer pixels.
-// `?fullres` turns this off (test scripts use it).
-const SLOW_FRAME_MS = 28;
+// A machine that can't keep up: when frames stay slow for several seconds, draw fewer pixels; when
+// they're quick again, draw more (see judgeSpeed). `?fullres` turns this off (test scripts use it).
 const WATCH_MS = 3000;
 const watchSpeed = !new URLSearchParams(window.location.search).has('fullres');
 let watched = 0;
 let frames = 0;
-let slowSpells = 0;
 game.events.on(Phaser.Core.Events.POST_STEP, () => {
   if (!watchSpeed || document.hidden || !document.hasFocus()) return void (watched = frames = 0);
   const ms = game.loop.rawDelta;
@@ -68,11 +66,10 @@ game.events.on(Phaser.Core.Events.POST_STEP, () => {
   watched += ms;
   frames++;
   if (watched < WATCH_MS) return;
-  slowSpells = watched / frames > SLOW_FRAME_MS ? slowSpells + 1 : 0;
+  const verdict = judgeSpeed(watched / frames, performance.now());
   watched = frames = 0;
-  if (slowSpells < 2) return;
-  slowSpells = 0;
-  if (lowerQuality()) console.info(`bullet shell: slow frames, drawing at ${pixelRatio().toFixed(2)}x`);
+  if (verdict === 'raise') sharpenText(game);
+  if (verdict) console.info(`bullet shell: ${verdict === 'lower' ? 'slow' : 'quick'} frames, drawing at ${pixelRatio().toFixed(2)}x`);
 });
 
 // The "turn your phone" screen's fullscreen button: fullscreen locks to landscape where the browser allows.

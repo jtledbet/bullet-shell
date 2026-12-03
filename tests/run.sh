@@ -15,7 +15,7 @@ if ! curl -s -o /dev/null "http://127.0.0.1:$dev_port/"; then
   exit 1
 fi
 
-all="basicstest coretest energytest charmtest weapontest rescuetest desktoptest startest cornertest orbtest rotatetest devtest tiptest wavetest powertest abilitytest tutfixtest traitstest broodtest fstest shoptest readtest cardtest rippletest notyettest youagaintest showtest focustest flashtest crowdtest retaketest headsuptest leantest passtest captiontest thinktest"
+all="basicstest coretest energytest charmtest weapontest rescuetest desktoptest startest cornertest orbtest rotatetest devtest tiptest wavetest powertest abilitytest tutfixtest traitstest broodtest fstest shoptest readtest cardtest rippletest notyettest youagaintest showtest focustest flashtest crowdtest retaketest headsuptest leantest passtest captiontest thinktest qualitytest"
 failed=""
 for name in ${@:-$all}; do
   echo "== $name"
