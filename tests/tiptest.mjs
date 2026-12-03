@@ -5,7 +5,8 @@ let t = await open({ out: out + '-desktop', port: 9357, url: 'http://127.0.0.1:5
 {
   const { evaluate, shot, check, sleep, mouse, press, G, U, uiPoint, uiTexts } = t;
   const tipText = () => evaluate(`${U}.tipBox ? ${U}.tipBox.list.filter(o => o.type === 'Text').map(o => o.text).join(' | ') : null`);
-  check('every card has an explanation', await evaluate(`import('/src/upgrades.ts').then(m => m.UPGRADES.every(u => u.tip && u.tip.length > 20 && !u.tip.includes('\\u2014')))`));
+  // (Kept simple: "You move faster." is enough. Max, 2026-12-03: "keep it simple".)
+  check('every card has an explanation', await evaluate(`import('/src/upgrades.ts').then(m => m.UPGRADES.every(u => u.tip && u.tip.length > 5 &&!u.tip.includes('\\u2014')))`));
   await evaluate(`(() => { const s = ${G}; ${U}.introduced.delete('calm'); s.traits = { hard: 0, calm: 2, rage: 0 }; s.lastTrait = 'calm'; s.endTutorial('absorbed'); s.spawnTimer = 1e9; s.fireCooldown = 1e9; return true; })()`);
   const card = () => evaluate(`${U}.powerCard ? ${U}.powerCard.list.filter(o => o.type === 'Text').map(o => o.text) : null`);
   for (let i = 0; i < 60 && !(await card()); i++) await sleep(50);

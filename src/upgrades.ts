@@ -100,7 +100,7 @@ export const UPGRADES: Upgrade[] = [
     trait: 'rage',
     icon: 'damage',
     desc: '+50% of starting damage',
-    tip: 'More of you goes into every shot. Bolts, sparks, flares and your blast all hit harder.',
+    tip: 'Bolts, sparks, flares and your blast all hit harder.',
     apply: (s) => (s.damage += BASE.damage * 0.5),
   },
   {
@@ -124,7 +124,7 @@ export const UPGRADES: Upgrade[] = [
     trait: 'calm',
     icon: 'speed',
     desc: '+12% move speed',
-    tip: 'You move faster. Getting away is always allowed.',
+    tip: 'You move faster.',
     apply: (s) => (s.speed *= 1.12),
   },
   {
