@@ -2961,6 +2961,8 @@ export class GameScene extends Phaser.Scene {
     item.apply(this.stats, { heal: (n) => this.heal(n) });
     this.offers[i] = null;
     this.face.react('joy');
+    // All bought: four new ones, free, rolled as a new shop's (not a reroll, so its price stays) (Max, 2026-12-03).
+    if (this.offers.every((o) => !o)) this.offers = rollShop(SHOP_OFFERS, this.stats, this.strongestTrait());
     return true;
   }
 

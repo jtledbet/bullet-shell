@@ -88,6 +88,15 @@ const t = await open({ out: out + '-desktop', port: 9370, url: 'http://127.0.0.1
   check('a reroll costs 5, and brings four fresh offers', rerolled.purse === 45 && rerolled.full === 4 && rerolled.rerolls === 1, rerolled);
   check('the next reroll costs 10', (await menuTexts()).includes('reroll · 10 gems'));
 
+  // ---- All four bought: four new ones come, free, and the reroll's price stays.
+  await evaluate(`(() => { const s = ${G}; s.purse = 1000; for (let i = 1; i < 4; i++) s.buy(i); ${U}.buildMenu(); return true; })()`);
+  const last = await evaluate(`(() => { const s = ${G}; return { left: s.offers.filter(o => o).length, price: s.shopView().offers[0].price, purse: s.purse }; })()`);
+  p = await cardAt(0);
+  await click(p.x, p.y); await sleep(250);
+  const restocked = await evaluate(`(() => { const s = ${G}; return { purse: s.purse, full: s.offers.filter(o => o).length, rerolls: s.rerolls, cards: ${U}.menu.list.filter(o => o.type === 'Rectangle' && o.input && o.height > 100).length }; })()`);
+  check('buying the last one brings four new ones, free', last.left === 1 && restocked.purse === last.purse - last.price && restocked.full === 4 && restocked.cards === 4, { last, restocked });
+  check("a restock isn't a reroll: the reroll still costs 10", restocked.rerolls === 1 && (await menuTexts()).includes('reroll · 10 gems'));
+
   // ---- Next wave: the shop closes and the game goes on.
   p = await btnAt('next wave');
   await click(p.x, p.y); await sleep(400);
