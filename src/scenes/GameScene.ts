@@ -6,9 +6,13 @@ import { Face } from '../face';
 import { sfx } from '../audio';
 import { pixelRatio, TEX_SCALE } from '../display';
 import { lullHum, restHum, setDanger, setHum, setPauseMusic } from '../music';
-import { bestRun, devFlareOn, devShotgunOn, labelsOn, recordRun, setDev, setLabels } from '../storage';
+import { bestRun, bulletSeen, devFlareOn, devShotgunOn, labelsOn, recordRun, setBulletSeen, setDev, setLabels, setWarned, starsOn, warned } from '../storage';
 import { CORE_COLOURS, CORE_WHITE, POWER_NAMES, TRAIT_COLOURS, type Trait } from '../traits';
 import { baseStats, rollUpgrades, type Stats } from '../upgrades';
+import { priceOf, rerollPrice, rollShop, SHOP_OFFERS, type ShopItem } from '../shop';
+import { RIPPLES, WaveGrid, type RippleKind } from '../wavegrid';
+import { Starfield, STAR_LAYERS, STAR_SPAN } from '../starfield';
+import { thinkLines } from '../thinklines';
 
 type Sprite = Phaser.Physics.Arcade.Sprite;
 type Vec = Phaser.Math.Vector2;
@@ -23,19 +27,11 @@ const START = 1200;
 const GRID_TILE = 64;
 const GRID_SIZE = 2048;
 const GRID_COLOUR = 0x1e293b;
-/** Orientation happens in a measured room: this colour, ruled with the grid. The run is out in open space, black, with stars. */
-const FIELD_COLOUR = 0x0b1222;
 /**
- * The starfield: a few layers of distant points. Each slides past at a fraction of your own
- * movement (the farther, the slower), which is what shows you are moving at all. The pattern
- * repeats every STAR_SPAN world px, wider than the view ever gets.
+ * Orientation and the run both happen in one measured room: this colour, ruled with the grid
+ * (Max, 2026-11-24: "we're going full grid"). The stars are behind the pause menu now (see starfield.ts).
  */
-const STAR_SPAN = 1600;
-const STAR_LAYERS = [
-  { drift: 0.04, count: 110, size: 0.9, colour: 0x8ea2c8, alpha: 0.55 },
-  { drift: 0.1, count: 60, size: 1.2, colour: 0xc7d2fe, alpha: 0.75 },
-  { drift: 0.2, count: 26, size: 1.7, colour: 0xffffff, alpha: 0.95 },
-];
+const FIELD_COLOUR = 0x0b1222;
 /** The first level-up comes quickly; after that the curve takes over. */
 const FIRST_LEVEL_XP = 3;
 /**
@@ -65,6 +61,63 @@ const THOUGHTS = {
   fedUp: 'HEY',
   baffled: '?',
 } as const;
+/** "you again..." in several languages, each as likely as the others, so no one language comes first (Max, 2026-11-25). */
+export const YOU_AGAIN_WORDS = [
+  'you again...',
+  'tú otra vez...',
+  'encore toi...',
+  'du schon wieder...',
+  'ancora tu...',
+  'você de novo...',
+  'опять ты...',
+  'またお前か...',
+  '又是你...',
+  '또 너야...',
+  'jij weer...',
+  'du igen...',
+  'znowu ty...',
+  'yine sen...',
+  'πάλι εσύ...',
+  'знову ти...',
+  'kamu lagi...',
+  'taas sinä...',
+  'फिर से तुम...',
+  'lại là mày...',
+  'أنت مجددًا...',
+] as const;
+/**
+ * Bullet time (Max, 2026-11-26: "i want it to happen all the time, but the FIRST time it happens
+ * should pay special attention to it"). Every blast slows the world while its wave rolls through the
+ * grid. The first explosive this device ever shows gets the full cut: a fifth speed, the camera in
+ * close and leaning toward it. Later explosives get a lighter, shorter one; a shotgun hit, the barest
+ * hitch. Grid only. With `?dev` the device forgets the first one on each load, to try it again.
+ */
+const BULLET_TIMES = {
+  first: { seconds: 1.6, ease: 0.5, speed: 0.2, zoom: 1.5, lean: 0.6 },
+  blast: { seconds: 0.5, ease: 0.25, speed: 0.55, zoom: 1.06, lean: 0.1 },
+  shot: { seconds: 0.12, ease: 0.08, speed: 0.75, zoom: 1, lean: 0 },
+} as const;
+type BulletKind = keyof typeof BULLET_TIMES;
+/** A lighter one never cuts short a stronger one still running. */
+const BULLET_RANK: Record<BulletKind, number> = { shot: 0, blast: 1, first: 2 };
+const DEV_FRESH_BULLET = new URLSearchParams(window.location.search).has('dev');
+let bulletForgotten = false;
+/** A gem announces itself with a quick spin as it lands (Max, 2026-11-25: "just a ping"). */
+const GEM_SPIN_SECONDS = 0.45;
+const GEM_SPIN_TURNS = 2;
+/** Gems are green until the core has a class, then they wear its colour (Max: "red with rage, blue with phase"). */
+const GEM_GREEN = 0x4ade80;
+/**
+ * The crowd's rare words (Max, 2026-11-25): "you again...". Only on a run started with the death
+ * screen's "resume" (the same core, straight back in), at most once, at a random moment some way in, from an enemy close
+ * to the core: funny, and a hint that this core has been here before. About one such run in two.
+ */
+const YOU_AGAIN_CHANCE = 0.5;
+const YOU_AGAIN_FROM = 60;
+const YOU_AGAIN_TO = 150;
+/** How near the core the enemy has to be (world px), so you can see who said it. */
+const YOU_AGAIN_NEAR = 240;
+const YOU_AGAIN_SECONDS = 2.5;
 const THOUGHT_SECONDS = 1.6;
 const THOUGHT_POOL = 24;
 /** Standing idle this long gets a "hey" from the seeds, before they lose patience at IDLE_IRRITATE_SECONDS. */
@@ -74,14 +127,14 @@ const CURIOUS_CLOSER = 150;
 const ANGRY_CLOSE = 200;
 /**
  * Phasing charms the enemies this close: for a few seconds they stop attacking and drift along
- * beside you, ringed in soft blue. Touch one for a moment and you take it in, which gives back
- * a little energy and a point of experience. Shoot one and the charm breaks. Farther enemies
- * just lose you and wander off for a while.
+ * beside you, ringed in soft blue. Touch one and it's quickly taken in: it gives its gem, as a
+ * kill does, plus a little energy and a point of experience (Max, 2026-11-25: taking one in has to
+ * pay). Shoot one and the charm breaks. Farther enemies just lose you and wander off for a while.
  */
 const CHARM_RADIUS = 280;
 const CHARM_SECONDS = 4;
 const CHARM_KEEP = 80;
-const CHARM_TAKE_SECONDS = 0.5;
+const CHARM_TAKE_SECONDS = 0.25;
 const CHARM_HEAL = 3;
 const CHARM_RECOIL = 150;
 /**
@@ -93,6 +146,99 @@ const CHARM_SPREADS = 2;
 const CHARM_STEPS = 3;
 const CHARM_MIN_LEFT = 0.8;
 const CHARM_RECOIL_SECONDS = 0.5;
+/**
+ * Pac-Man's rule, so phase reads at a glance: a charmed enemy turns blue, and in its last
+ * CHARM_BLINK seconds it blinks white, faster near the end. While anything is charmed (or you
+ * are phasing) the core wears a blue outline, which blinks too as the last charm runs out.
+ */
+const CHARM_BLINK = 1.5;
+/** Whether a charm with this many seconds left is in its white half-beat: 3.5 blinks a second, then 6 in the last 0.6 s. */
+const charmBlink = (left: number) => left > 0 && left < CHARM_BLINK && Math.floor(left * (left < 0.6 ? 12 : 7)) % 2 === 0;
+/** Taking one in: it is pulled into the core's middle at this speed (at least), shrinking as it goes. */
+const TAKE_PULL = 420;
+const TAKE_SHRINK = 0.65;
+/** Then the core gulps: it swells by this much and settles back, over this long. */
+const GULP_SWELL = 0.3;
+const GULP_SECONDS = 0.3;
+/**
+ * While you fire, a small reticle sits on what you are shooting at: auto-aim's pick, the held
+ * mouse, or this far out along the right stick. It fades in and out at this rate.
+ */
+const RETICLE_R = 11;
+const RETICLE_STICK = 130;
+const RETICLE_FADE = 14;
+/**
+ * A thin arc under the core for the power: it drains while brace or phase runs, fills as the
+ * power recharges, then shows full for a moment and fades once it is ready again.
+ */
+const ARC_SPAN = 1.9;
+const ARC_GAP = 8;
+const ARC_FADE_SECONDS = 0.7;
+/** Pressing the power before it's ready: the arc swells and brightens for this long, every press. */
+const ARC_NUDGE_SECONDS = 0.35;
+/**
+ * The core speaks, but rarely (Max, 2026-11-25: "only rarely... we aren't trying to recreate Navi").
+ * "not yet": the power pressed before it's ready, about one press in five, never twice within
+ * NOT_YET_QUIET seconds of play, and not while a power is still running.
+ */
+const CORE_SAYS = { notYet: 'not yet' } as const;
+const NOT_YET_CHANCE = 0.2;
+const NOT_YET_QUIET = 30;
+/**
+ * The crowd speaks too, one line per class for now (Max, 2026-11-26), as rarely as the core's "not yet":
+ * on about one use of the power in five, never twice within CROWD_SAYS_QUIET seconds of play. Phase: one
+ * of those just charmed wonders who it is. Burst: one it threw off you but didn't kill is scared. Brace:
+ * the first it knocks back can't believe it. Shown with labels off too, and long enough to read.
+ */
+const CROWD_SAYS = { calm: 'who am i?', rage: "i'm scared", hard: "i could have sworn i'd hit him" } as const;
+/**
+ * The big pause (Max, 2026-11-26): level-ups bank while you fight, and now and then the core stops to think
+ * them all through at once, campfire style. It stops the action, but shouldn't feel as if it does. A think
+ * comes at THINK_BANK banked levels, or THINK_WAIT seconds after the first, whichever is first, once nothing
+ * else holds the game or bends its time (a power running, bullet time, a hit-stop, a menu, orientation).
+ * A boom out of the core (his "Goku") pushes every enemy away and clears their shots, with no damage. They
+ * stay stunned through the think and STUN_AFTER seconds more: dimmed, drifting, not chasing, shooting or
+ * hurting. Charmed ones are left alone (they're already yours). Then the world slows to THINK_SPEED, dimmed
+ * but never hidden, and a thought bubble rises from the core's head with the choices in it (UIScene.showThink).
+ * Each class booms and thinks in its own way and colour.
+ */
+const THINK_BANK = 3;
+const THINK_WAIT = 25;
+const THINK_SPEED = 0.05;
+/** Real seconds: the boom at full speed, then the world easing down to THINK_SPEED (and back up after). */
+const BOOM_SECONDS = 0.45;
+const THINK_EASE = 0.4;
+/** World seconds the enemies stay stunned once the think is over. */
+const STUN_AFTER = 1.5;
+/** How fast a stunned enemy's push runs out (per world second), how dim it is, and how fast phase's turn (degrees a second). */
+const STUN_DRAG = 3.2;
+const STUN_ALPHA = 0.55;
+const STUN_SPIN = 70;
+/**
+ * Each class's boom: how far it throws an enemy at point blank and from BOOM_REACH out (world px, once its push
+ * has run out), and its ring's reach. Brace: an even, heavy shove, and a steel ring that stands at its reach
+ * like a wall through the think (nothing is left inside it). Phase: quiet; the core goes ghostly for a beat, a
+ * soft ring rolls out, enemies drift off turning, their shots fade. Rage: loud; enemies hurled far, the grid jolts.
+ */
+const BOOM_REACH = 700;
+const BOOMS = {
+  hard: { near: 360, far: 180, ring: 230 },
+  calm: { near: 240, far: 120, ring: 380 },
+  rage: { near: 620, far: 300, ring: 520 },
+} as const;
+/** How long (world s) a boom's ring takes to reach its edge, and how long brace's wall takes to fade once the think ends. */
+const BOOM_RING_SECONDS = { hard: 0.25, calm: 0.9, rage: 0.35 } as const;
+const WALL_FADE = 0.4;
+/** Phase's boom: how long the core stays ghostly (world s), and how faint it goes. */
+const GHOST_BEAT_SECONDS = 0.6;
+const GHOST_BEAT_ALPHA = 0.3;
+/** While it thinks, the core sits this far below the middle of the view (a share of its height), leaving the top for the bubble. */
+const THINK_LOW = 0.29;
+/** How quickly the camera eases there and back (per real second). */
+const THINK_CAMERA_RATE = 8;
+const CROWD_SAYS_CHANCE = 0.2;
+const CROWD_SAYS_QUIET = 30;
+const CROWD_SAYS_SECONDS = 2.5;
 /** Damage numbers: how many at once, how far they rise, how long they last. Damage shows times ten (a base hit reads "10"). */
 const DAMAGE_POOL = 24;
 const DAMAGE_RISE = 26;
@@ -121,6 +267,8 @@ const PRESSURE_FULL = 25;
 const PRESSURE_ZOOM_RATE = 0.6;
 const CONTACT_DAMAGE = 10;
 const INVULN_SECONDS = 0.7;
+/** Back from the shop or a think, nothing hits the core for this long (it flickers, as after a hit): it was out of the action (Max, 2026-11-27). */
+const GRACE_SECONDS = 1.5;
 /** Hits grow harder as a run goes on: one more CONTACT_DAMAGE's worth every HIT_GROWTH_SECONDS. */
 const HIT_GROWTH_SECONDS = 240;
 /** On top of their steady toughening, enemies compound by TOUGHEN_RATE every TOUGHEN_SECONDS, so every run ends. */
@@ -137,6 +285,15 @@ const LULL_MAGNET = 3;
 const LULL_LEAVE_SECONDS = 2.5;
 /** A merged gem grows with its worth, up to this many times its size. */
 const GEM_MAX_GROWTH = 2.5;
+/** Gems still on the ground fade over the lull's last seconds, then are gone when the shop opens. */
+const GEM_FADE_SECONDS = 2;
+/**
+ * The lull's last seconds are counted down under the core, numbers only and faint, so the offers
+ * don't arrive out of nowhere (Max, 2026-11-25: "just the numbers").
+ */
+const COUNTDOWN_SECONDS = 5;
+/** How far below the core's middle the count sits (world px). */
+const COUNTDOWN_BELOW = 22;
 /** How often the minimap is redrawn, in seconds. */
 const MAP_REFRESH = 0.1;
 /** Draw scale for the oversized textures. Body sizes passed to setCircle are in texture pixels. */
@@ -330,6 +487,15 @@ const FLARE_RANGE = 420;
 const FLARE_RADIUS = 80;
 const FLARE_DAMAGE = 6;
 const FLARE_ENERGY = 0.4;
+/**
+ * A flare's flash, kept easy on the eyes however strong the flare (Max, 2026-11-26, at level 24:
+ * "i'm also blind"). The glow is never wider than FLASH_MAX_RADIUS (world px) nor brighter than
+ * FLASH_ALPHA, and there is at most one every FLASH_GAP real seconds (under three a second, the
+ * limit for flashing on screen). A flare bursting in between still gets its ring, sparks and wave.
+ */
+const FLASH_MAX_RADIUS = 150;
+const FLASH_ALPHA = 0.5;
+const FLASH_GAP = 0.4;
 /** Developer extra: flares this often from the first second. */
 const DEV_FLARE_EVERY = 2;
 /**
@@ -438,15 +604,38 @@ export interface HudState {
    * down) and the direction to the nearest gem. Null while a gem is visible, or there are none.
    */
   gemArrow: { px: number; py: number; angle: number } | null;
+  /** Gems in hand: the shop's money. */
+  gems: number;
   /** The HUD stays hidden during the tutorial. */
   tutorial: boolean;
   /** Which way orientation went. The count reads "kills" in bullet hell and "souls" otherwise. */
   hell: boolean;
   /** The right-click ability: which trait drives it and how recharged it is (1 = ready). Null without traits. */
   ability: { trait: Trait; charge: number } | null;
+  /** Levels banked for the next big pause: a pip each by the experience strip. */
+  banked: number;
 }
 
-/** A thought over a seed's or enemy's head. */
+/** What the shop screen shows. */
+export interface ShopView {
+  /** Gems in hand. */
+  gems: number;
+  /** The offers, priced; null where one has been bought. */
+  offers: ((ShopItem & { price: number }) | null)[];
+  /** What the next reroll costs. */
+  reroll: number;
+  /** The tint the gems in the world wear now, for the one beside the purse. */
+  gemTint: number;
+}
+
+/** What the shop screen can ask for. `buy` and `reroll` return whether it happened. */
+export interface ShopActions {
+  buy(i: number): boolean;
+  reroll(): boolean;
+  next(): void;
+}
+
+/** A thought over a seed's or enemy's head, or the core's rare words. */
 interface Thought {
   text: Phaser.GameObjects.Text;
   on: Sprite | null;
@@ -478,11 +667,7 @@ export class GameScene extends Phaser.Scene {
   private rescued = false;
   private shield = 0;
   private shieldFx!: Phaser.GameObjects.Graphics;
-  private grid!: Phaser.GameObjects.Graphics;
-  private stars!: Phaser.GameObjects.Graphics;
-  /** Where each layer's stars sit within the repeating span, and how strongly the field shows (0 in orientation). */
-  private starSpots: { x: number; y: number }[][] = [];
-  private starAlpha = 0;
+  private grid!: WaveGrid;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private readonly aimVec = new Phaser.Math.Vector2();
   private readonly moveVec = new Phaser.Math.Vector2();
@@ -493,6 +678,12 @@ export class GameScene extends Phaser.Scene {
   private xp = 0;
   private level = 1;
   private kills = 0;
+  /** Gems in hand, to spend in the shop. */
+  private purse = 0;
+  /** Shops opened this run, rerolls made in the current one, and its offers (null once bought). */
+  private shops = 0;
+  private rerolls = 0;
+  private offers: (ShopItem | null)[] = [];
   private elapsed = 0;
   private fireCooldown = 0;
   private shotgunCooldown = 0;
@@ -503,6 +694,8 @@ export class GameScene extends Phaser.Scene {
   private hitStop = 0;
   /** Seconds left in the background's jolt, and which way it goes. */
   private gridKick = 0;
+  /** When the last flare flash went off (real seconds), so flashes never come too fast. */
+  private flashAt = -1e9;
   private blastAngle = 0;
   private spawnTimer = 0;
   /** How much Siphon may still give back right now; it refills over time. */
@@ -511,9 +704,25 @@ export class GameScene extends Phaser.Scene {
   private mapTimer = 0;
   /** Whether the run is between waves. */
   private lulling = false;
+  /** The lull's last seconds, counted under the core. */
+  private countdown!: Phaser.GameObjects.Text;
   private invuln = 0;
+  /** Levels banked for the next big pause, and when (run seconds) the first of them came. */
   private pendingLevels = 0;
-  /** True whenever play is halted: pause, level-up, or game over. */
+  private bankedAt = 0;
+  /**
+   * The big pause under way, or null: the class it's in, real seconds since the boom, whether the bubble is
+   * up, real seconds into its closing (-1 until then), and the world's speed now.
+   */
+  private thinking: { trait: Trait | null; t: number; open: boolean; closing: number; speed: number } | null = null;
+  /** The last line the core thought, so the next differs. */
+  private thinkLine = '';
+  /** The boom's ring in the world: its class, colour, reach, age (world s), and how long since the think ended (-1 while it runs). */
+  private boomRing: { trait: Trait | null; colour: number; reach: number; age: number; after: number } | null = null;
+  private boomFx!: Phaser.GameObjects.Graphics;
+  /** Phase's boom: 1 as the core goes ghostly, easing back to 0. */
+  private ghostBeat = 0;
+  /** True whenever play is halted: pause, a menu or card, or game over. (A big pause slows the world instead.) */
   private frozen = false;
   private paused = false;
   /** Zoom that keeps the visible world area constant across screens; auto zoom multiplies it. */
@@ -551,7 +760,47 @@ export class GameScene extends Phaser.Scene {
   private nudges = 0;
   private outcome: Outcome | null = null;
   private powerFx!: Phaser.GameObjects.Graphics;
-  private charmFx!: Phaser.GameObjects.Graphics;
+  /**
+   * The soft blue ring round each charmed enemy: one image each, handed out afresh every frame.
+   * Redrawing them as shapes every frame cost more than everything else together once phase
+   * had packed a hundred or more round the core (Max, 2026-11-27: 34 fps).
+   */
+  private charmRings: Phaser.GameObjects.Image[] = [];
+  private ringsShown = 0;
+  /** The core's blue outline while anything is charmed, and the longest charm still running (0 for none). */
+  private charmEdge!: Phaser.GameObjects.Graphics;
+  private charmLeft = 0;
+  /** 1 just after taking one in, easing to 0: the core's gulp. */
+  private gulp = 0;
+  private reticle!: Phaser.GameObjects.Graphics;
+  private reticleAlpha = 0;
+  private readonly reticleAt = new Phaser.Math.Vector2();
+  private readonly aimSpot = new Phaser.Math.Vector2();
+  /** The power's arc under the core, how long the running power lasts in all, and the arc's fade once ready. */
+  private powerArc!: Phaser.GameObjects.Graphics;
+  private powerFull = 1;
+  private arcFade = 0;
+  /** The arc's swell when the power is pressed too early (1 fresh, 0 gone), and when the core last said "not yet" (run seconds). */
+  private arcNudge = 0;
+  private notYetAt = -Infinity;
+  /** When (run seconds) one of the crowd last spoke (CROWD_SAYS), and whether this brace's first knock-back will. */
+  private crowdSaidAt = -Infinity;
+  /** The heads-up about flashes is on screen. */
+  private warning = false;
+  private braceSays = false;
+  /** When (run seconds) an enemy will say "you again..." on this run; null if it won't (or already has). */
+  private youAgainAt: number | null = null;
+  /** Stars behind the run instead of the grid (the pause menu's option), drawn each frame. */
+  private stars!: Phaser.GameObjects.Graphics;
+  private readonly starfield = new Starfield();
+  private space = false;
+  /** Bullet time: which kind is running, real seconds left, where, and the camera's extra zoom. */
+  private bulletKind: BulletKind = 'blast';
+  private bulletLeft = 0;
+  private bulletAt = { x: 0, y: 0 };
+  private bulletZoom = 1;
+  /** The colour gems are now: green, or the core's class colour. */
+  private gemColour = GEM_GREEN;
   private irritated = false;
   private bumps = 0;
   private bumpLeft = 0;
@@ -583,6 +832,8 @@ export class GameScene extends Phaser.Scene {
     const resume = data?.resume ?? null;
     this.stats = baseStats();
     this.hp = this.stats.maxHp;
+    this.purse = this.shops = this.rerolls = 0;
+    this.offers = [];
     this.xp = this.kills = this.elapsed = this.fireCooldown = this.shotgunCooldown = this.flareCooldown = this.invuln = this.pendingLevels = 0;
     this.blastId = this.hitStop = this.gridKick = 0;
     this.impactBlast = -1;
@@ -610,23 +861,35 @@ export class GameScene extends Phaser.Scene {
     this.absorbing = 0;
     this.heyed = false;
     this.abilityCooldown = this.phaseLeft = this.braceLeft = 0;
+    this.charmLeft = this.gulp = this.reticleAlpha = this.arcFade = this.arcNudge = 0;
+    this.notYetAt = this.crowdSaidAt = -Infinity;
+    this.braceSays = false;
+    if (DEV_FRESH_BULLET && !bulletForgotten) {
+      bulletForgotten = true;
+      setBulletSeen(false);
+    }
+    this.gemColour = GEM_GREEN;
+    this.youAgainAt = resume && Math.random() < YOU_AGAIN_CHANCE ? Phaser.Math.FloatBetween(YOU_AGAIN_FROM, YOU_AGAIN_TO) : null;
     setPauseMusic(false);
     setHum(true);
     this.physics.resume();
     this.time.paused = false;
 
+    // Bent by explosives' waves where WebGL allows (see wavegrid.ts).
+    this.grid = new WaveGrid(this, GRID_TILE, GRID_SIZE, GRID_COLOUR);
+    this.setBackdrop(FIELD_COLOUR);
     this.stars = this.add.graphics().setDepth(-1);
-    this.starSpots = STAR_LAYERS.map((l) => Array.from({ length: l.count }, () => ({ x: Math.random() * STAR_SPAN, y: Math.random() * STAR_SPAN })));
-    this.starAlpha = this.tutorial ? 0 : 1;
-    this.grid = this.add.graphics().setVisible(this.tutorial);
-    this.grid.lineStyle(1, GRID_COLOUR);
-    for (let p = 0; p <= GRID_SIZE; p += GRID_TILE) this.grid.lineBetween(p, 0, p, GRID_SIZE).lineBetween(0, p, GRID_SIZE, p);
-    this.setBackdrop(this.tutorial ? FIELD_COLOUR : 0x000000);
+    this.space = false;
+    if (resume && starsOn()) this.setSpace(true);
     this.powerFx = this.add.graphics().setDepth(12);
     this.shieldFx = this.add.graphics().setDepth(12);
+    this.boomFx = this.add.graphics().setDepth(12);
+    this.thinking = this.boomRing = null;
+    this.bankedAt = this.ghostBeat = 0;
     this.rescued = false;
     this.shield = 0;
-    this.charmFx = this.add.graphics().setDepth(4.2);
+    this.charmRings = [];
+    this.ringsShown = 0;
 
     this.player = this.physics.add.sprite(START, START, 'player').setDepth(10).setScale(SPRITE_SCALE);
     this.player.setCircle(13 * T, 3 * T, 3 * T);
@@ -652,6 +915,9 @@ export class GameScene extends Phaser.Scene {
     }).setDepth(4.5);
     this.setAnger(0);
     this.hardEdge = this.add.graphics().setDepth(12);
+    this.charmEdge = this.add.graphics().setDepth(12);
+    this.powerArc = this.add.graphics().setDepth(12);
+    this.reticle = this.add.graphics().setDepth(5.5);
     this.face = new Face(this, 10.6);
     const small = { fontFamily: 'system-ui, sans-serif', resolution: pixelRatio() * 2 };
     this.thoughts = Array.from({ length: THOUGHT_POOL }, () => ({
@@ -662,6 +928,7 @@ export class GameScene extends Phaser.Scene {
       held: false,
       colour: '#cbd5e1',
     }));
+    this.countdown = this.add.text(0, 0, '', { ...small, fontSize: '11px', color: '#94a3b8' }).setOrigin(0.5, 0).setDepth(20).setVisible(false);
     this.damageTexts = Array.from({ length: DAMAGE_POOL }, () =>
       this.add
         .text(0, 0, '', { ...small, fontSize: '10px', fontStyle: 'bold', color: '#ffffff', stroke: '#0b1222', strokeThickness: 2 })
@@ -672,22 +939,25 @@ export class GameScene extends Phaser.Scene {
 
     this.enemies = this.physics.add.group({ defaultKey: 'enemy', maxSize: 400 });
     this.bullets = this.physics.add.group({ defaultKey: 'bolt', maxSize: 300 });
-    this.enemyBullets = this.physics.add.group({ defaultKey: 'ember-shot', maxSize: 300 });
+    this.enemyBullets = this.physics.add.group({ defaultKey: 'enemy-shot', maxSize: 300 });
     this.gems = this.physics.add.group({ defaultKey: 'gem', maxSize: 600 });
     this.motes = this.physics.add.group({ defaultKey: 'mote', maxSize: 120 });
     this.flares = this.physics.add.group({ defaultKey: 'flare', maxSize: 24 });
 
     this.physics.add.collider(this.enemies, this.enemies, (a, b) => this.spreadCharm(a as Sprite, b as Sprite));
-    this.physics.add.overlap(this.bullets, this.enemies, (b, e) => this.onBulletHit(b as Sprite, e as Sprite));
+    // Every shot of yours passes through a charmed enemy, aimed or not (Max, 2026-11-26: "Yes, all shots"). So do flares.
+    const uncharmed = (_s: unknown, e: unknown) => !(e as Sprite).getData('charmed');
+    this.physics.add.overlap(this.bullets, this.enemies, (b, e) => this.onBulletHit(b as Sprite, e as Sprite), uncharmed);
     this.physics.add.overlap(this.player, this.enemies, (_p, e) => this.onPlayerTouch(e as Sprite));
     this.physics.add.overlap(this.player, this.enemyBullets, (_p, b) => this.onEnemyBullet(b as Sprite));
     this.physics.add.overlap(this.player, this.gems, (_p, g) => this.onGem(g as Sprite));
     this.physics.add.overlap(this.player, this.motes, (_p, m) => this.onMote(m as Sprite));
-    this.physics.add.overlap(this.flares, this.enemies, (f) => this.burstFlare(f as Sprite));
+    this.physics.add.overlap(this.flares, this.enemies, (f) => this.burstFlare(f as Sprite), uncharmed);
 
     const cam = this.cameras.main;
     cam.setBackgroundColor('rgba(0,0,0,0)');
     cam.startFollow(this.player, true, 0.15, 0.15);
+    this.endBulletTime();
     this.zoomFactor = this.tutorial ? ZOOM_CLOSE : ZOOM_QUIET;
     this.fitZoom();
     this.scale.on('resize', this.fitZoom, this);
@@ -777,7 +1047,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private pauseGame() {
-    if (this.frozen) return;
+    // A big pause is a pause already: its bubble stays up (and the world is barely moving).
+    if (this.frozen || this.thinking) return;
     devLog('game: paused');
     this.frozen = this.paused = true;
     this.physics.pause();
@@ -809,26 +1080,41 @@ export class GameScene extends Phaser.Scene {
     }
     // The "turn your phone sideways" overlay covers the game; don't play on underneath it.
     if (this.rotatePrompt.matches) return this.pauseGame();
-    const dt = delta / 1000;
+    // Once per device, before anything moves: the heads-up about flashes.
+    if (!warned() && this.headsUp()) return;
+    // Bullet time and the big pause run on real seconds; everything else on the world's, slowed while they last.
+    const real = delta / 1000;
+    const dt = real * (this.thinking ? this.thinkTime(real) : this.bulletTime(real));
     // The run clock (and so difficulty) starts after the tutorial.
     if (!this.tutorial) this.elapsed += dt;
     else this.notes.seconds += dt;
     if (!this.tutorial && this.elapsed >= POWER_INTRO_DELAY && this.introducePower()) return;
+    if (!this.thinking && this.thinkDue()) this.startThink();
 
-    this.movePlayer(dt);
+    // While the core thinks, nothing fires, arrives or moves on its own: the world just drifts.
+    const held = this.thinking !== null;
+    if (held) this.drift(dt);
+    else this.movePlayer(dt);
     this.watchTutorial(dt);
     this.steerEnemies(dt);
-    this.pullGems();
-    this.updateZoom(dt);
-    this.ageBullets(this.bullets, dt);
-    this.ageBullets(this.enemyBullets, dt);
-    this.ageFlares(dt);
-    this.enemiesShoot(dt);
-    this.fire(dt);
-    this.fireShotgun(dt);
-    this.fireFlare(dt);
-    this.spawn(dt);
-    this.waves(dt);
+    this.spinGems();
+    this.drawBoom(dt);
+    if (!held) {
+      this.pullGems();
+      this.updateZoom(dt);
+      this.ageBullets(this.bullets, dt);
+      this.ageBullets(this.enemyBullets, dt);
+      this.ageFlares(dt);
+      this.enemiesShoot(dt);
+      this.fire(dt);
+      this.fireShotgun(dt);
+      this.fireFlare(dt);
+    }
+    this.drawReticle(dt);
+    if (!held) {
+      this.spawn(dt);
+      this.waves(dt);
+    }
     // Siphon's allowance refills steadily, up to one second's worth.
     const leechCap = this.stats.leech * LEECH_PER_SECOND;
     this.leechBudget = Math.min(leechCap, this.leechBudget + leechCap * dt);
@@ -843,13 +1129,23 @@ export class GameScene extends Phaser.Scene {
     this.braceLeft = Math.max(0, this.braceLeft - dt);
     this.shield = Math.max(0, this.shield - dt);
     const flicker = this.invuln > 0 && Math.floor(this.invuln * 12) % 2 ? 0.35 : 1;
-    this.player.setAlpha(this.ghostAlpha() * flicker * (this.phaseLeft > 0 ? 0.35 : 1));
+    // Phase's boom: the core goes ghostly for a beat.
+    this.ghostBeat = Math.max(0, this.ghostBeat - dt / GHOST_BEAT_SECONDS);
+    const beat = 1 - (1 - GHOST_BEAT_ALPHA) * Math.sin((Math.PI / 2) * this.ghostBeat);
+    this.player.setAlpha(this.ghostAlpha() * flicker * (this.phaseLeft > 0 ? 0.35 : 1) * beat);
     this.drawHardEdge();
+    this.drawCharmEdge();
+    this.drawPowerArc(dt);
+    if (this.gulp > 0) {
+      this.gulp = Math.max(0, this.gulp - dt / GULP_SECONDS);
+      this.sizeCore();
+    }
     this.updateCore(dt);
     this.shedFlecks(dt);
     this.angerOverlay.setPosition(this.player.x, this.player.y).setAlpha(ANGER_RED * this.anger * this.player.alpha);
 
     this.ui.updateHud(this.hudState());
+    this.youAgain();
     this.updateThoughts(dt);
     this.followGrid(dt);
   }
@@ -863,20 +1159,8 @@ export class GameScene extends Phaser.Scene {
     const k = BLAST_KICK_PX * (this.gridKick / (BLAST_KICK_MS / 1000)) ** 2;
     const kx = Math.cos(this.blastAngle) * k;
     const ky = Math.sin(this.blastAngle) * k;
-    this.grid.setPosition(snap(v.centerX) + kx, snap(v.centerY) + ky);
-
-    // The stars: each layer wraps around the view, sliding by a fraction of the camera's travel. A blast jolts them too.
-    const g = this.stars.clear();
-    if (this.starAlpha <= 0) return;
-    const wrap = (n: number) => ((n % STAR_SPAN) + STAR_SPAN) % STAR_SPAN;
-    STAR_LAYERS.forEach((layer, i) => {
-      g.fillStyle(layer.colour, layer.alpha * this.starAlpha);
-      for (const s of this.starSpots[i]) {
-        const x = v.centerX - STAR_SPAN / 2 + wrap(s.x - v.centerX * layer.drift) + kx;
-        const y = v.centerY - STAR_SPAN / 2 + wrap(s.y - v.centerY * layer.drift) + ky;
-        if (x > v.x - 2 && x < v.right + 2 && y > v.y - 2 && y < v.bottom + 2) g.fillRect(x, y, layer.size, layer.size);
-      }
-    });
+    this.grid.place(snap(v.centerX) + kx, snap(v.centerY) + ky, dt, this.cameras.main.zoom);
+    this.drawStars(kx, ky);
   }
 
   /**
@@ -898,6 +1182,25 @@ export class GameScene extends Phaser.Scene {
     t.text.setText(words).setVisible(true);
     const colour = opts.shake ? '#fda4af' : '#cbd5e1';
     if (t.colour !== colour) t.text.setColor((t.colour = colour));
+  }
+
+  /** On a run started with the death screen's "resume", once its moment comes: the nearest enemy close to the core knows it. Waits until one is close. */
+  private youAgain() {
+    if (this.youAgainAt === null || this.elapsed < this.youAgainAt || this.lulling) return;
+    let near: Sprite | null = null;
+    let best = YOU_AGAIN_NEAR * YOU_AGAIN_NEAR;
+    for (const obj of this.enemies.getChildren()) {
+      const e = obj as Sprite;
+      if (!e.active || e.getData('charmed')) continue;
+      const d = Phaser.Math.Distance.Squared(e.x, e.y, this.player.x, this.player.y);
+      if (d < best) {
+        best = d;
+        near = e;
+      }
+    }
+    if (!near) return;
+    this.youAgainAt = null;
+    this.think(near, Phaser.Utils.Array.GetRandom([...YOU_AGAIN_WORDS]), { critical: true, seconds: YOU_AGAIN_SECONDS });
   }
 
   /** Sprites are reused: a new seed or enemy must not inherit the last one's thought. */
@@ -931,8 +1234,10 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
       const j = t.shake ? 0.7 : 0;
+      // The core's words sit just over its edge (it grows); the others over their heads.
+      const above = e === this.player ? this.coreEdge() + 4 : 17 * (e.scaleY / SPRITE_SCALE);
       t.text
-        .setPosition(e.x + Phaser.Math.FloatBetween(-j, j), e.y - 17 * (e.scaleY / SPRITE_SCALE) + Phaser.Math.FloatBetween(-j, j))
+        .setPosition(e.x + Phaser.Math.FloatBetween(-j, j), e.y - above + Phaser.Math.FloatBetween(-j, j))
         .setAngle(t.shake ? Phaser.Math.FloatBetween(-5, 5) : 0)
         .setAlpha(t.held ? 0.9 : Math.min(1, t.left / 0.3));
     }
@@ -972,9 +1277,11 @@ export class GameScene extends Phaser.Scene {
       kills: this.kills,
       elapsed: this.elapsed,
       gemArrow: this.gemArrow(),
+      gems: this.purse,
       tutorial: this.tutorial,
       hell: this.mode === 'hell',
       ability: this.abilityHud(),
+      banked: this.pendingLevels,
     };
   }
 
@@ -1090,14 +1397,24 @@ export class GameScene extends Phaser.Scene {
 
   /** Manual aim (right stick or held mouse) wins; otherwise auto-aim at the nearest enemy in range. */
   private aimDirection(range: number): Vec | null {
+    const at = this.aimTarget(range);
+    if (!at) return null;
+    return this.aimVec.set(at.x - this.player.x, at.y - this.player.y).normalize();
+  }
+
+  /** Where you are aiming: a point out along the right stick, the held mouse, or the enemy auto-aim picks. Null when not firing. */
+  private aimTarget(range: number): Vec | null {
     const sticks = this.ui.sticks;
-    if (sticks?.aiming && sticks.aim.lengthSq() > 0) return this.aimVec.copy(sticks.aim).normalize();
+    if (sticks?.aiming && sticks.aim.lengthSq() > 0) {
+      const a = this.aimVec.copy(sticks.aim).normalize();
+      return this.aimSpot.set(this.player.x + a.x * RETICLE_STICK, this.player.y + a.y * RETICLE_STICK);
+    }
 
     const p = this.input.activePointer;
     // Left button only, and not a press that began on a button (fullscreen, pause, the power).
     if (!p.wasTouch && p.leftButtonDown() && p.downTime !== this.ui.buttonPressAt) {
       const world = p.positionToCamera(this.cameras.main) as Vec;
-      return this.aimVec.set(world.x - this.player.x, world.y - this.player.y).normalize();
+      return this.aimSpot.set(world.x, world.y);
     }
 
     // No auto-aim during the tutorial (the first enemy is shot by hand) or in bullet hell (always by hand).
@@ -1105,7 +1422,25 @@ export class GameScene extends Phaser.Scene {
     // Never auto-fire at something the player can't see.
     const target = this.nearestEnemy(range, this.cameras.main.worldView);
     if (!target) return null;
-    return this.aimVec.set(target.x - this.player.x, target.y - this.player.y).normalize();
+    return this.aimSpot.set(target.x, target.y);
+  }
+
+  /** While you fire, a small turning reticle on what you are shooting at, so you never fire blind. Not in orientation. */
+  private drawReticle(dt: number) {
+    const g = this.reticle.clear();
+    const at = this.tutorial ? null : this.aimTarget(this.stats.range);
+    this.reticleAlpha += ((at ? 1 : 0) - this.reticleAlpha) * (1 - Math.exp(-RETICLE_FADE * dt));
+    // It glides from target to target, but appears where it is needed.
+    if (at) this.reticleAt.lerp(at, this.reticleAlpha < 0.1 ? 1 : 1 - Math.exp(-30 * dt));
+    if (this.reticleAlpha < 0.02) return;
+    const { x, y } = this.reticleAt;
+    const a = 0.85 * this.reticleAlpha;
+    g.lineStyle(1.5, 0xf8fafc, a).strokeCircle(x, y, RETICLE_R);
+    const turn = this.time.now / 700;
+    for (let i = 0; i < 4; i++) {
+      const t = turn + (i * Math.PI) / 2;
+      g.lineBetween(x + Math.cos(t) * (RETICLE_R - 4), y + Math.sin(t) * (RETICLE_R - 4), x + Math.cos(t) * (RETICLE_R + 4), y + Math.sin(t) * (RETICLE_R + 4));
+    }
   }
 
   /**
@@ -1122,7 +1457,7 @@ export class GameScene extends Phaser.Scene {
       }
       const target = Phaser.Math.Linear(ZOOM_QUIET, ZOOM_SWARM, Math.min(1, count / PRESSURE_FULL));
       this.zoomFactor += (target - this.zoomFactor) * (1 - Math.exp(-PRESSURE_ZOOM_RATE * dt));
-      this.cameras.main.setZoom(this.baseZoom * this.zoomFactor);
+      this.cameras.main.setZoom(this.baseZoom * this.zoomFactor * this.bulletZoom);
       return;
     }
     let target = ZOOM_CLOSE;
@@ -1144,7 +1479,7 @@ export class GameScene extends Phaser.Scene {
     let bestD = range * range;
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
-      // Charmed enemies are never picked: only a shot you aim yourself can hurt one.
+      // Charmed enemies are never picked: no shot of yours hurts one (they pass through).
       if (!e.active || e.getData('charmed') || (view && !view.contains(e.x, e.y))) continue;
       const d = Phaser.Math.Distance.Squared(e.x, e.y, this.player.x, this.player.y);
       if (d < bestD) {
@@ -1243,8 +1578,23 @@ export class GameScene extends Phaser.Scene {
       lullHum(lull);
       // Each one gets its own moment to leave, so they thin out rather than vanish together.
       if (lull) for (const obj of this.enemies.getChildren()) (obj as Sprite).setData('leave', Math.random() * LULL_LEAVE_SECONDS);
+      // The lull is over: the shop, before the next wave.
+      else {
+        this.countdown.setVisible(false);
+        return this.openShop();
+      }
     }
     if (!lull) return;
+    // The gems still lying about fade over the lull's last seconds: get them while you can.
+    const left = WAVE_SECONDS + LULL_SECONDS - (this.elapsed % (WAVE_SECONDS + LULL_SECONDS));
+    if (left < GEM_FADE_SECONDS) for (const obj of this.gems.getChildren()) (obj as Sprite).setAlpha(left / GEM_FADE_SECONDS);
+    // 5, 4, 3, 2, 1 under the core, each brightest as it appears and fading through its second.
+    const counting = left <= COUNTDOWN_SECONDS;
+    this.countdown.setVisible(counting);
+    if (counting) {
+      const n = Math.ceil(left);
+      this.countdown.setText(String(n)).setPosition(this.player.x, this.player.y + COUNTDOWN_BELOW).setAlpha(0.3 + 0.5 * (left - (n - 1)));
+    }
     const view = this.cameras.main.worldView;
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
@@ -1276,7 +1626,7 @@ export class GameScene extends Phaser.Scene {
     if (!e) return;
     e.enableBody(true, x, y, true, true);
     this.forget(e);
-    e.setScale(SPRITE_SCALE).setCircle(12 * T, 4 * T, 4 * T).clearTint().setDepth(4).setCollideWorldBounds(false).setAlpha(1).setAngle(0);
+    e.setTexture('enemy').setScale(SPRITE_SCALE).setCircle(12 * T, 4 * T, 4 * T).clearTint().setDepth(4).setCollideWorldBounds(false).setAlpha(1).setAngle(0);
     // Darker red means tougher.
     const hp = (3 + this.elapsed / 25) * Math.pow(TOUGHEN_RATE, this.elapsed / TOUGHEN_SECONDS) * Phaser.Math.FloatBetween(...TOUGHNESS_SPREAD);
     const tint = lerpColor(0xffffff, DARKEST_TINT, Phaser.Math.Clamp((hp - HP_LIGHTEST) / (HP_DARKEST - HP_LIGHTEST), 0, 1));
@@ -1294,14 +1644,19 @@ export class GameScene extends Phaser.Scene {
       hp,
       speed: Math.min(170, Phaser.Math.Between(70, 100) + this.elapsed * 0.3),
       knock: 0,
+      stun: 0,
+      spin: 0,
     });
   }
 
   private steerEnemies(dt: number) {
-    this.charmFx.clear();
+    const shown = this.ringsShown;
+    this.ringsShown = 0;
+    this.charmLeft = 0;
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
       if (!e.active) continue;
+      if (this.stunned(e, dt)) continue;
       // While knocked back, keep the shove velocity instead of chasing.
       const knock = e.getData('knock') as number;
       const mood = e.getData('mood') as Mood;
@@ -1320,6 +1675,26 @@ export class GameScene extends Phaser.Scene {
         }
       } else this.steerChaser(e, dt, mood);
     }
+    for (let i = this.ringsShown; i < shown; i++) this.charmRings[i].setVisible(false);
+  }
+
+  /**
+   * Stunned by a big pause's boom: its push runs down, it doesn't chase, and it shows dimmed (phase's turn
+   * slowly as they drift). The stun lasts through the think and STUN_AFTER after. Returns whether it's stunned.
+   */
+  private stunned(e: Sprite, dt: number) {
+    const stun = (e.getData('stun') as number) || 0;
+    if (stun <= 0) return false;
+    const left = stun - dt;
+    e.setData('stun', left);
+    if (left <= 0) {
+      e.setAlpha(1).setAngle(0);
+      return false;
+    }
+    (e.body as Phaser.Physics.Arcade.Body).velocity.scale(Math.exp(-STUN_DRAG * dt));
+    e.setAlpha(STUN_ALPHA);
+    e.angle += ((e.getData('spin') as number) || 0) * dt;
+    return true;
   }
 
   /** Comes straight at you, unless it has lost you: a charmed one drifts beside you, the others keep wandering the way they turned. */
@@ -1328,6 +1703,12 @@ export class GameScene extends Phaser.Scene {
     if (lost + dt > 0) {
       e.setData('lost', lost);
       if (!e.getData('charmed')) return;
+      // Once you've started taking one in, it's yours: the charm holds until it's in.
+      if (lost <= 0 && (e.getData('absorb') as number) > 0) {
+        e.setData('lost', 0.05);
+        this.steerCharmed(e, 0.05);
+        return;
+      }
       if (lost <= 0) {
         // Coming to its senses, it recoils from you for a moment before it remembers what it was doing.
         this.uncharm(e);
@@ -1348,11 +1729,18 @@ export class GameScene extends Phaser.Scene {
     this.think(e, THOUGHTS.angry, { critical: true, shake: true });
   }
 
-  /** A charmed enemy comes close and then keeps pace beside you, bobbing like a curious seed, in a soft blue ring that fades as the charm runs out. */
+  /**
+   * A charmed enemy comes close and then keeps pace beside you, bobbing like a curious seed, blue
+   * in a soft blue ring. In its last moments it blinks white. One being taken in is drawn into you.
+   */
   private steerCharmed(e: Sprite, left: number) {
     const p = this.player;
     const body = e.body as Phaser.Physics.Arcade.Body;
-    if ((e.getData('caught') as number) > 0) {
+    const taking = (e.getData('absorb') as number) > 0;
+    this.charmLeft = Math.max(this.charmLeft, left);
+    if (taking) {
+      this.physics.moveToObject(e, p, Math.max(TAKE_PULL, this.stats.speed * 2));
+    } else if ((e.getData('caught') as number) > 0) {
       // Caught it from another: it peels away from the horde, curving off to one side.
       const away = Phaser.Math.Angle.Between(p.x, p.y, e.x, e.y) + ((e.getData('phase') as number) > Math.PI ? 0.9 : -0.9);
       this.physics.velocityFromRotation(away, (e.getData('speed') as number) * 0.8, body.velocity);
@@ -1364,9 +1752,17 @@ export class GameScene extends Phaser.Scene {
       const bob = CURIOUS_BOB * Math.sin((this.time.now / 1000) * 2.6 + (e.getData('phase') as number));
       body.velocity.set(pv.x * 0.7 + Math.cos(toward) * bob, pv.y * 0.7 + Math.sin(toward) * bob);
     }
-    const fade = Math.min(1, left) * e.alpha;
-    const r = 15 * (e.scaleX / SPRITE_SCALE);
-    this.charmFx.fillStyle(TRAIT_COLOURS.calm, 0.14 * fade).fillCircle(e.x, e.y, r).lineStyle(1.5, TRAIT_COLOURS.calm, 0.75 * fade).strokeCircle(e.x, e.y, r);
+    if (!taking && charmBlink(left)) e.setTintFill(0xffffff);
+    else e.clearTint();
+    this.charmRing(e);
+  }
+
+  /** Puts the next free ring round a charmed enemy, at its size and as faded as it is. */
+  private charmRing(e: Sprite) {
+    let ring = this.charmRings[this.ringsShown];
+    if (!ring) this.charmRings.push((ring = this.add.image(0, 0, 'charm-ring').setDepth(4.2).setTint(TRAIT_COLOURS.calm)));
+    this.ringsShown++;
+    ring.setPosition(e.x, e.y).setScale(e.scaleX).setAlpha(e.alpha).setVisible(true);
   }
 
   /** Two enemies bump: if one is charmed and has it to give, the other catches it. */
@@ -1380,44 +1776,76 @@ export class GameScene extends Phaser.Scene {
     const step = (from.getData('caught') as number) + 1;
     from.setData('spreads', spreads - 1);
     to.setData({ lost: left, charmed: true, absorb: 0, caught: step, spreads: step < CHARM_STEPS ? CHARM_SPREADS : 0 });
+    to.setTexture('enemy-charmed').clearTint();
     this.think(to, THOUGHTS.baffled);
   }
 
-  /** The charm ends: it is an enemy again. */
+  /** The charm ends: it is an enemy again, an ember at its full size. */
   private uncharm(e: Sprite) {
+    if ((e.getData('absorb') as number) > 0) e.setScale(e.getData('absorbScale') as number);
     e.setData({ charmed: false, absorb: 0 });
-    e.setAlpha(1);
+    e.setTexture('enemy').setAlpha(1);
+    this.restoreTint(e);
   }
 
-  /** Holding against a charmed enemy takes it in: it fades into you, giving back a little energy and a point of experience. */
+  /**
+   * Touching a charmed enemy takes it in: it is drawn into your middle, shrinking as it goes, and
+   * the core gulps. It gives its gem (dropped in your middle, so you pick it up at once), a little
+   * energy and a point of experience.
+   */
   private takeIn(e: Sprite) {
     if (this.frozen || !e.active) return;
     const was = e.getData('absorb') as number;
-    if (was === 0) sfx.absorbing();
-    const p = Math.min(1, was + this.game.loop.delta / 1000 / CHARM_TAKE_SECONDS);
-    e.setData('absorb', p).setAlpha(1 - 0.8 * p);
+    if (was === 0) {
+      sfx.absorbing();
+      e.setData('absorbScale', e.scaleX);
+    }
+    // Touching is checked once per physics step (60 a second), not once per frame, so a fast screen doesn't slow it.
+    const p = Math.min(1, was + 1 / this.physics.world.fps / CHARM_TAKE_SECONDS);
+    e.setData('absorb', p)
+      .setAlpha(1 - 0.5 * p)
+      .setScale((e.getData('absorbScale') as number) * (1 - TAKE_SHRINK * p));
     this.absorbing = Math.max(this.absorbing, p);
     if (p < 1) return;
     e.disableBody(true, true);
     sfx.absorbedCalm();
+    this.gulp = 1;
     this.kills++;
     this.heal(CHARM_HEAL);
     this.gainXp(1);
+    this.dropGem(this.player.x, this.player.y);
   }
 
   /** Phasing: nearby enemies are charmed, farther ones lose you and wander off. They are themselves again a little after. */
   private loseEnemies() {
+    const charmed: Sprite[] = [];
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
       if (!e.active) continue;
+      // One you've started taking in is yours: phasing again mustn't let it go. It used to drop the take
+      // but not the shrink, so it came back hostile beside you at a third its size (Duncan, 2026-11-26).
+      if ((e.getData('absorb') as number) > 0) continue;
       if (Phaser.Math.Distance.Between(e.x, e.y, this.player.x, this.player.y) < this.charmRadius()) {
-        e.setData({ lost: CHARM_SECONDS + Phaser.Math.FloatBetween(0, 0.6), charmed: true, absorb: 0, caught: 0, spreads: CHARM_SPREADS });
+        charmed.push(e);
+        e.setData({ lost: CHARM_SECONDS + this.stats.charmLonger + Phaser.Math.FloatBetween(0, 0.6), charmed: true, absorb: 0, caught: 0, spreads: CHARM_SPREADS });
+        e.setTexture('enemy-charmed').clearTint();
         this.think(e, THOUGHTS.baffled, { critical: true });
       } else {
         e.setData({ lost: this.phaseSeconds() + Phaser.Math.FloatBetween(1, 2.2), charmed: false });
         this.physics.velocityFromRotation(Math.random() * Math.PI * 2, (e.getData('speed') as number) * 0.4, (e.body as Phaser.Physics.Arcade.Body).velocity);
       }
     }
+    if (charmed.length && this.crowdMay()) this.crowdSays(Phaser.Utils.Array.GetRandom(charmed), 'calm');
+  }
+
+  /** Whether the crowd may speak this time: about one use of a power in five, and not too soon after the last (see CROWD_SAYS). */
+  private crowdMay() {
+    return this.elapsed - this.crowdSaidAt >= CROWD_SAYS_QUIET && Math.random() < CROWD_SAYS_CHANCE;
+  }
+
+  private crowdSays(e: Sprite, trait: keyof typeof CROWD_SAYS) {
+    this.crowdSaidAt = this.elapsed;
+    this.think(e, CROWD_SAYS[trait], { critical: true, seconds: CROWD_SAYS_SECONDS });
   }
 
   /** Bobs toward and away from you, drifting closer while far off. */
@@ -1551,7 +1979,7 @@ export class GameScene extends Phaser.Scene {
     if (!e) return;
     e.enableBody(true, x, y, true, true);
     this.forget(e);
-    e.setScale(SPRITE_SCALE).setCircle(12 * T, 4 * T, 4 * T).clearTint().setDepth(4).setCollideWorldBounds(false).setAlpha(1);
+    e.setTexture('enemy').setScale(SPRITE_SCALE).setCircle(12 * T, 4 * T, 4 * T).clearTint().setDepth(4).setCollideWorldBounds(false).setAlpha(1);
     e.setData({
       mood, gen, baseSize: gen ? BROOD_SIZE : 1, hp: gen ? BROOD_HP : 3, speed: AGGRO_SPEED, knock: 0, wander: 0, absorb: 0, tint: 0xffffff,
       phase: Math.random() * Math.PI * 2, near: false, irritated: false, lost: 0, noticed: false, swore: false, creeping: false,
@@ -1589,7 +2017,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * The tutorial is over: the grid fades in and the normal run begins. Killing or standing idle
+   * The tutorial is over: the normal run begins, in the same ruled room. Killing or standing idle
    * leads to bullet hell; absorbing or running away, bullet heaven.
    */
   private endTutorial(outcome: 'killed' | 'absorbed' | 'idled' | 'ran' = 'absorbed') {
@@ -1623,18 +2051,8 @@ export class GameScene extends Phaser.Scene {
     this.tutorial = false;
     this.mode = hell ? 'hell' : 'heaven';
     this.stats.damage *= 1 + RAGE_DAMAGE * this.trait('rage');
-    // Out of the measured room and into open space: the grid fades, the dark comes in, the stars come out.
-    this.tweens.add({ targets: this.grid, alpha: 0, duration: 1200, onComplete: () => this.grid.setVisible(false) });
-    this.tweens.addCounter({
-      from: 0,
-      to: 1,
-      duration: 1200,
-      onUpdate: (tw) => {
-        const k = tw.getValue() ?? 1;
-        this.setBackdrop(lerpColor(FIELD_COLOUR, 0x000000, k));
-        this.starAlpha = k;
-      },
-    });
+    // The run goes on in the same measured room: the grid stays, unless the player chose stars.
+    if (starsOn()) this.setSpace(true);
     this.spawnTimer = 1.5;
   }
 
@@ -1644,7 +2062,7 @@ export class GameScene extends Phaser.Scene {
     if (hits.has(e)) return;
     hits.add(e);
 
-    if (b.getData('pellet')) this.blastImpact(b.getData('blast'));
+    if (b.getData('pellet')) this.blastImpact(b.getData('blast'), e.x, e.y);
     if (!this.strike(e, this.shotDamage())) {
       if (b.getData('pellet')) this.shove(e);
       else if (!this.tutorial) this.jolt(e, b);
@@ -1680,11 +2098,13 @@ export class GameScene extends Phaser.Scene {
           this.heal(back);
         }
         if (Math.random() < MOTE_CHANCE) this.dropMote(e.x + 8, e.y - 6);
+        // Experience comes straight from the kill; the gem it leaves is money for the shop.
+        this.gainXp(1);
       }
       return true;
     }
     sfx.hit();
-    // A shot breaks a charm at once.
+    // A hit breaks a charm at once. (Shots and flares pass charmed enemies by; the second wind's clear still hits them.)
     if (e.getData('charmed')) {
       this.uncharm(e);
       e.setData('lost', 0);
@@ -1745,7 +2165,8 @@ export class GameScene extends Phaser.Scene {
     const damage = this.shotDamage() * FLARE_DAMAGE * this.stats.flarePower;
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
-      if (!e.active) continue;
+      // A flare's blast spares charmed enemies, as its flight does.
+      if (!e.active || e.getData('charmed')) continue;
       const d = Phaser.Math.Distance.Between(x, y, e.x, e.y);
       if (d > reach) continue;
       if (this.strike(e, damage)) continue;
@@ -1755,19 +2176,27 @@ export class GameScene extends Phaser.Scene {
     }
     sfx.boom();
     this.gridKick = BLAST_KICK_MS / 1000;
+    this.ripple(x, y, 'flare');
     this.flecks.explode(16, x, y);
     const colour = lerpColor(this.coreColour, 0xffffff, 0.3);
-    // A glow that swells past the blast's edge, white-hot in the middle, and a ring that marks its reach.
-    const full = (reach * 2.8) / (24 * T);
-    const flash = this.add.image(x, y, 'flare').setTint(colour).setDepth(6).setBlendMode(Phaser.BlendModes.ADD).setScale(full * 0.35);
+    // A glow that swells a little past the blast's edge, up to a size and brightness that stay easy on the eyes.
+    const now = this.game.loop.time / 1000;
+    if (now - this.flashAt >= FLASH_GAP) {
+      this.flashAt = now;
+      const full = (2 * Math.min(reach * 1.4, FLASH_MAX_RADIUS)) / (24 * T);
+      const flash = this.add.image(x, y, 'flare').setTint(colour).setDepth(6).setBlendMode(Phaser.BlendModes.ADD).setScale(full * 0.35).setAlpha(FLASH_ALPHA);
+      this.tweens.add({ targets: flash, scale: full, alpha: 0, duration: 420, ease: 'Cubic.Out', onComplete: () => flash.destroy() });
+    }
+    // And a ring that marks its reach.
     const ring = this.add.circle(x, y, reach).setStrokeStyle(3, colour, 0.95).setDepth(6).setScale(0.25);
-    this.tweens.add({ targets: flash, scale: full, alpha: 0, duration: 420, ease: 'Cubic.Out', onComplete: () => flash.destroy() });
     this.tweens.add({ targets: ring, scale: 1, alpha: 0, duration: 360, ease: 'Cubic.Out', onComplete: () => ring.destroy() });
   }
 
   /** What one of your shots does right now: the stat, grown a little by every level. */
   private shotDamage() {
-    return this.stats.damage * (1 + LEVEL_DAMAGE * (this.level - 1));
+    // Spite: so much more for every tenth of energy missing.
+    const hurt = 1 + this.stats.spite * 10 * (1 - this.hp / this.stats.maxHp);
+    return this.stats.damage * (1 + LEVEL_DAMAGE * (this.level - 1)) * hurt;
   }
 
   /** A bolt that lands without killing knocks its target back a touch along the bolt's path. */
@@ -1811,6 +2240,7 @@ export class GameScene extends Phaser.Scene {
     const p = this.player;
     const radius = this.burstRadius();
     const damage = this.shotDamage() * BURST_DAMAGE * (1 + BURST_DAMAGE_PER_LEVEL * (this.level - 1));
+    const thrown: Sprite[] = [];
     for (const obj of this.enemies.getChildren()) {
       const e = obj as Sprite;
       if (!e.active) continue;
@@ -1820,13 +2250,16 @@ export class GameScene extends Phaser.Scene {
       const away = Phaser.Math.Angle.Between(p.x, p.y, e.x, e.y);
       this.physics.velocityFromRotation(away, Phaser.Math.Linear(KNOCKBACK_MAX, KNOCKBACK_NEAR, d / radius), (e.body as Phaser.Physics.Arcade.Body).velocity);
       e.setData('knock', KNOCKBACK_SECONDS * 1.6);
+      thrown.push(e);
     }
+    if (thrown.length && this.crowdMay()) this.crowdSays(Phaser.Utils.Array.GetRandom(thrown), 'rage');
     for (const obj of this.enemyBullets.getChildren()) {
       const b = obj as Sprite;
       if (b.active && Phaser.Math.Distance.Between(p.x, p.y, b.x, b.y) <= radius) b.disableBody(true, true);
     }
-    // The background jolts, as with a shotgun blast.
+    // The background jolts, as with a shotgun blast, and a wave in rage's red rolls out from you.
     this.gridKick = BLAST_KICK_MS / 1000;
+    this.ripple(p.x, p.y, 'burst');
     const colour = TRAIT_COLOURS.rage;
     this.tweens.addCounter({
       from: 0,
@@ -1859,11 +2292,12 @@ export class GameScene extends Phaser.Scene {
     e.setData('knock', KNOCKBACK_SECONDS);
   }
 
-  /** The first pellet of a blast to connect: a camera kick and a brief hit-stop. */
-  private blastImpact(blast: number) {
+  /** The first pellet of a blast to connect (at x, y): a background kick, a small wave and a brief hit-stop. */
+  private blastImpact(blast: number, x: number, y: number) {
     if (blast === this.impactBlast) return;
     this.impactBlast = blast;
     this.gridKick = BLAST_KICK_MS / 1000;
+    this.ripple(x, y, 'shot');
     this.followGrid();
     if (this.hitStop > 0) return;
     this.hitStop = (this.autoShotgun ? AUTO_HIT_STOP_MS : HIT_STOP_MS) / 1000;
@@ -1873,6 +2307,8 @@ export class GameScene extends Phaser.Scene {
   /** In the tutorial a sprite inside you is slowly absorbed; afterwards, contact hurts. */
   private onPlayerTouch(e: Sprite) {
     if (!this.tutorial) {
+      // A stunned one can't hurt you.
+      if (((e.getData('stun') as number) || 0) > 0) return;
       if (e.getData('charmed')) return this.takeIn(e);
       if (this.braceLeft > 0) this.braceShove(e);
       this.onPlayerHit();
@@ -1898,7 +2334,8 @@ export class GameScene extends Phaser.Scene {
     if (this.frozen || !e.active) return;
     const was = e.getData('absorb') as number;
     if (was === 0) sfx.absorbing();
-    const p = Math.min(1, was + this.game.loop.delta / 1000 / ABSORB_SECONDS);
+    // Once per physics step, as in takeIn.
+    const p = Math.min(1, was + 1 / this.physics.world.fps / ABSORB_SECONDS);
     e.setData('absorb', p).setAlpha(1 - 0.7 * p);
     this.absorbing = Math.max(this.absorbing, p);
     if (e.getData('mood') === 'aggro') this.setAnger(Math.max(this.anger, p));
@@ -1931,7 +2368,7 @@ export class GameScene extends Phaser.Scene {
   /** Sparks drift off the embers on screen, at a steady rate per enemy. */
   private shedFlecks(dt: number) {
     const view = this.cameras.main.worldView;
-    const embers = (this.enemies.getChildren() as Sprite[]).filter((e) => e.active && view.contains(e.x, e.y));
+    const embers = (this.enemies.getChildren() as Sprite[]).filter((e) => e.active && !e.getData('charmed') && view.contains(e.x, e.y));
     if (!embers.length) return;
     for (const e of embers) {
       // Each ember's chance this frame comes from how its temperament burns.
@@ -2014,8 +2451,9 @@ export class GameScene extends Phaser.Scene {
       gentle: share('calm') * this.steep,
       dark: share('rage') * this.steep,
       stern: share('hard') * this.steep,
-      lookX: lx / len,
-      lookY: ly / len,
+      // While it thinks, it looks up into its thought.
+      lookX: this.thinking?.open ? 0 : lx / len,
+      lookY: this.thinking?.open ? -1 : ly / len,
       shut: this.absorbing,
     });
     this.absorbing = 0;
@@ -2033,6 +2471,52 @@ export class GameScene extends Phaser.Scene {
     const width = Math.min(HARD_EDGE_MAX, HARD_EDGE * hard);
     const r = 15 * (this.player.scaleX / SPRITE_SCALE) + width / 2;
     g.lineStyle(width, this.braceLeft > 0 ? 0xe2e8f0 : 0x64748b, 0.9 * this.player.alpha).strokeCircle(this.player.x, this.player.y, r);
+  }
+
+  /** The core's radius out to the edge of its hard rim, if it has one. */
+  private coreEdge() {
+    const hard = this.trait('hard');
+    return 15 * (this.player.scaleX / SPRITE_SCALE) + (hard ? Math.min(HARD_EDGE_MAX, HARD_EDGE * hard) : 0);
+  }
+
+  /** While anything is charmed, or you are phasing, the core wears a blue outline. It blinks as the last charm runs out. */
+  private drawCharmEdge() {
+    const g = this.charmEdge.clear();
+    if (this.charmLeft <= 0 && this.phaseLeft <= 0) return;
+    const blink = this.phaseLeft <= 0 && charmBlink(this.charmLeft);
+    g.lineStyle(2.5, blink ? 0xffffff : TRAIT_COLOURS.calm, 0.95).strokeCircle(this.player.x, this.player.y, this.coreEdge() + 3);
+  }
+
+  /** The power's arc under the core: draining while it runs, filling while it recharges, then a moment full before it fades. */
+  private drawPowerArc(dt: number) {
+    const g = this.powerArc.clear();
+    this.arcNudge = Math.max(0, this.arcNudge - dt / ARC_NUDGE_SECONDS);
+    const t = this.tutorial ? null : this.strongestTrait();
+    if (!t || this.ui.needsIntro(t)) return;
+    const running = Math.max(this.phaseLeft, this.braceLeft);
+    const charge = 1 - this.abilityCooldown / this.abilityCooldownFull;
+    let fill = 1;
+    let alpha = 1;
+    if (running > 0) {
+      fill = running / this.powerFull;
+      this.arcFade = 1;
+    } else if (charge < 1) {
+      fill = charge;
+      alpha = 0.7 + 0.3 * this.arcNudge;
+      this.arcFade = 1;
+    } else {
+      this.arcFade = Math.max(0, this.arcFade - dt / ARC_FADE_SECONDS);
+      if (this.arcFade <= 0) return;
+      alpha = this.arcFade;
+    }
+    const colour = TRAIT_COLOURS[t];
+    const { x, y } = this.player;
+    const r = this.coreEdge() + ARC_GAP;
+    // Angles run clockwise from the right, so straight down is half pi; the bar fills from left to right.
+    const left = Math.PI / 2 + ARC_SPAN / 2;
+    const width = 3 + 2 * this.arcNudge;
+    g.lineStyle(width, colour, 0.2 * alpha).beginPath().arc(x, y, r, left, left - ARC_SPAN, true).strokePath();
+    if (fill > 0) g.lineStyle(width, colour, 0.95 * alpha).beginPath().arc(x, y, r, left, left - ARC_SPAN * Math.min(1, fill), true).strokePath();
   }
 
   /** The strongest trait; ties go to the one gained most recently. None until the core has any. */
@@ -2082,6 +2566,25 @@ export class GameScene extends Phaser.Scene {
     this.physics.velocityFromRotation(away, KNOCKBACK_MAX, (e.body as Phaser.Physics.Arcade.Body).velocity);
     e.setData('knock', KNOCKBACK_SECONDS * 1.6);
     sfx.bump();
+    if (!this.braceSays) return;
+    this.braceSays = false;
+    this.crowdSays(e, 'hard');
+  }
+
+  /** The heads-up about flashes, holding the game until the player is ready (see HEADS_UP in UIScene). Returns whether it holds this frame. */
+  private headsUp() {
+    if (this.warning) return true;
+    if (!this.ui.sys.isActive()) return true;
+    this.warning = true;
+    this.frozen = true;
+    this.physics.pause();
+    this.ui.showHeadsUp(() => {
+      setWarned(true);
+      this.warning = false;
+      this.frozen = false;
+      this.physics.resume();
+    });
+    return true;
   }
 
   /** A power new to this visit is explained on a card first, with the game held until the player is ready. Returns whether it did. */
@@ -2099,24 +2602,39 @@ export class GameScene extends Phaser.Scene {
   }
 
   private useAbility() {
-    if (this.tutorial || this.frozen || this.abilityCooldown > 0) return;
+    if (this.tutorial || this.frozen || this.thinking) return;
     const t = this.strongestTrait();
     if (!t) return;
+    if (this.abilityCooldown > 0) return this.notYet();
     this.abilityCooldown = this.abilityCooldownFull = this.cooldownSeconds();
     sfx.power(POWER_NAMES[t] as 'brace' | 'phase' | 'burst');
     if (t !== 'rage') this.powerRing(TRAIT_COLOURS[t]);
     if (labelsOn()) this.ui.floatWord(POWER_NAMES[t]);
     if (t === 'calm') {
-      this.phaseLeft = this.phaseSeconds();
+      this.phaseLeft = this.powerFull = this.phaseSeconds();
       this.lastAbility = 'phase';
       this.loseEnemies();
+      // A wave in its colour closes in on the core from the charm's reach (Max: "they definitely get one").
+      this.grid.ripple(this.player.x, this.player.y, 'phase', { follow: this.player, from: this.charmRadius() });
     } else if (t === 'hard') {
-      this.braceLeft = this.braceSeconds();
+      this.braceLeft = this.powerFull = this.braceSeconds();
       this.lastAbility = 'brace';
+      // A wave in its colour holds still around the core while the brace lasts.
+      this.grid.ripple(this.player.x, this.player.y, 'brace', { follow: this.player, life: this.braceLeft });
+      this.braceSays = this.crowdMay();
     } else {
       this.burst();
       this.lastAbility = 'burst';
     }
+  }
+
+  /** The power pressed before it's ready: its arc swells for a moment, and now and then the core says so. */
+  private notYet() {
+    this.arcNudge = 1;
+    if (Math.max(this.phaseLeft, this.braceLeft) > 0) return;
+    if (this.elapsed - this.notYetAt < NOT_YET_QUIET || Math.random() >= NOT_YET_CHANCE) return;
+    this.notYetAt = this.elapsed;
+    this.think(this.player, CORE_SAYS.notYet, { critical: true });
   }
 
   /** Using a power: a ring in its colour swells out from the core and fades. */
@@ -2142,7 +2660,8 @@ export class GameScene extends Phaser.Scene {
   /** The core swells with the anger it is taking in, and shrinks a little as its energy runs down. */
   private sizeCore() {
     const energy = Phaser.Math.Clamp(this.hp / this.stats.maxHp, 0, 1);
-    const scale = SPRITE_SCALE * (1 + ANGER_SWELL * this.anger) * (ENERGY_MIN_SIZE + (1 - ENERGY_MIN_SIZE) * energy);
+    const gulp = this.gulp > 0 ? 1 + GULP_SWELL * Math.sin(Math.PI * (1 - this.gulp)) : 1;
+    const scale = SPRITE_SCALE * (1 + ANGER_SWELL * this.anger) * (ENERGY_MIN_SIZE + (1 - ENERGY_MIN_SIZE) * energy) * gulp;
     this.player.setScale(scale);
     this.angerOverlay.setScale(scale);
   }
@@ -2155,7 +2674,7 @@ export class GameScene extends Phaser.Scene {
       const e = obj as Sprite;
       if (!e.active) continue;
       let cd = (e.getData('shootCd') as number) - dt;
-      if (cd <= 0 && (e.getData('lost') as number) <= 0 && view.contains(e.x, e.y)) {
+      if (cd <= 0 && (e.getData('lost') as number) <= 0 && !((e.getData('stun') as number) > 0) && view.contains(e.x, e.y)) {
         cd = Phaser.Math.FloatBetween(...ENEMY_SHOT_GAP);
         const b = this.enemyBullets.get() as Sprite | null;
         if (b) {
@@ -2190,7 +2709,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     // Hard: hits do less damage, and much less while braced.
-    const armor = 1 - HARD_ARMOR * this.trait('hard');
+    const armor = (1 - HARD_ARMOR * this.trait('hard')) * this.stats.toughness;
     this.hp -= this.hitDamage() * armor * (this.braceLeft > 0 ? this.braceLets() : 1);
     this.invuln = INVULN_SECONDS;
     this.face.react('hit');
@@ -2231,7 +2750,6 @@ export class GameScene extends Phaser.Scene {
       this.frozen = false;
       this.physics.resume();
       restHum(false);
-      if (this.pendingLevels > 0) this.offerUpgrade();
     });
   }
 
@@ -2244,6 +2762,8 @@ export class GameScene extends Phaser.Scene {
     }
     for (const obj of this.enemyBullets.getChildren()) (obj as Sprite).disableBody(true, true);
     this.cameras.main.flash(260, 255, 255, 255);
+    // The biggest wave of all, out from you.
+    this.ripple(this.player.x, this.player.y, 'clear');
     sfx.boom();
   }
 
@@ -2252,7 +2772,7 @@ export class GameScene extends Phaser.Scene {
     const g = this.gems.get() as Sprite | null;
     if (!g) return this.mergeGem();
     g.enableBody(true, x, y, true, true);
-    g.setScale(SPRITE_SCALE).setDepth(3).setBlendMode(Phaser.BlendModes.NORMAL).setData({ worth: 1, born: this.elapsed });
+    g.setScale(SPRITE_SCALE).setDepth(3).setAlpha(1).setBlendMode(Phaser.BlendModes.NORMAL).setTint(gemTint(this.gemColour)).setData({ worth: 1, born: this.elapsed });
   }
 
   /**
@@ -2281,6 +2801,97 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Gems and motes of energy within reach fly to you. */
+  /** Gems spin as they land, and wear the core's class colour (green until it has one). */
+  private spinGems() {
+    const t = this.tutorial ? null : this.strongestTrait();
+    const colour = t ? TRAIT_COLOURS[t] : GEM_GREEN;
+    const recolour = colour !== this.gemColour;
+    this.gemColour = colour;
+    for (const obj of this.gems.getChildren()) {
+      const g = obj as Sprite;
+      if (!g.active) continue;
+      if (recolour) g.setTint(gemTint(colour));
+      const age = this.elapsed - (g.getData('born') as number);
+      if (age < GEM_SPIN_SECONDS) g.scaleX = g.scaleY * Math.abs(Math.cos((Math.PI * GEM_SPIN_TURNS * age) / GEM_SPIN_SECONDS));
+      else if (g.scaleX !== g.scaleY) g.scaleX = g.scaleY;
+    }
+  }
+
+  /**
+   * Stars or the grid behind the run (Max, 2026-11-25: an option in the pause menu). Stars: the grid
+   * goes, and black space with the star layers comes in, as before v0.26.0. Orientation keeps the grid.
+   */
+  setSpace(on: boolean) {
+    this.space = on && !this.tutorial;
+    this.grid.setHidden(this.space);
+    this.setBackdrop(this.space ? 0x000000 : FIELD_COLOUR);
+    this.drawStars();
+  }
+
+  /** The stars, when on: each layer wraps around the view, sliding by a fraction of the camera's travel; a blast jolts them too. */
+  private drawStars(kx = 0, ky = 0) {
+    const g = this.stars.clear();
+    if (!this.space) return;
+    const v = this.cameras.main.worldView;
+    const wrap = (n: number) => ((n % STAR_SPAN) + STAR_SPAN) % STAR_SPAN;
+    STAR_LAYERS.forEach((layer, i) => {
+      g.fillStyle(layer.colour, layer.alpha);
+      for (const s of this.starfield.spots[i]) {
+        const x = v.centerX - STAR_SPAN / 2 + wrap(s.x - v.centerX * layer.drift) + kx;
+        const y = v.centerY - STAR_SPAN / 2 + wrap(s.y - v.centerY * layer.drift) + ky;
+        if (x > v.x - 2 && x < v.right + 2 && y > v.y - 2 && y < v.bottom + 2) g.fillRect(x, y, layer.size, layer.size);
+      }
+    });
+  }
+
+  /** A blast's wave through the grid, and its bullet time: the full one the first time this device sees one, then lighter. */
+  private ripple(x: number, y: number, kind: RippleKind) {
+    this.grid.ripple(x, y, kind);
+    if (this.tutorial || this.space || !this.grid.waves) return;
+    const bt: BulletKind = kind === 'shot' ? 'shot' : bulletSeen() ? 'blast' : 'first';
+    if (this.bulletLeft > 0 && BULLET_RANK[bt] < BULLET_RANK[this.bulletKind]) return;
+    if (bt === 'first') {
+      setBulletSeen(true);
+      // Its ring is at least as strong as rage's burst, so the wave shows well.
+      const ring = this.grid.rings[this.grid.rings.length - 1];
+      if (ring) ring.strength = Math.max(ring.strength, RIPPLES.burst.strength);
+    }
+    this.bulletKind = bt;
+    this.bulletLeft = BULLET_TIMES[bt].seconds;
+    this.bulletAt = { x, y };
+  }
+
+  /**
+   * Runs bullet time on real seconds and returns how fast the world goes now (1 is normal). The
+   * physics, timers and tweens slow on the same curve; the camera zooms in and leans toward the blast.
+   */
+  private bulletTime(real: number) {
+    if (this.bulletLeft <= 0) return 1;
+    this.bulletLeft = Math.max(0, this.bulletLeft - real);
+    const p = BULLET_TIMES[this.bulletKind];
+    // 1 through the slow part, easing to 0 over its last `ease` seconds.
+    const k = Math.min(1, this.bulletLeft / p.ease);
+    const ease = k * k * (3 - 2 * k);
+    const speed = Phaser.Math.Linear(1, p.speed, ease);
+    this.physics.world.timeScale = 1 / speed;
+    this.time.timeScale = speed;
+    this.tweens.timeScale = speed;
+    this.bulletZoom = 1 + (p.zoom - 1) * ease;
+    const lean = p.lean * ease;
+    this.cameras.main.setFollowOffset((this.player.x - this.bulletAt.x) * lean, (this.player.y - this.bulletAt.y) * lean);
+    return speed;
+  }
+
+  /** Back to normal speed and framing at once (a new run, or game over mid-way). */
+  private endBulletTime() {
+    this.bulletLeft = 0;
+    this.bulletZoom = 1;
+    this.physics.world.timeScale = 1;
+    this.time.timeScale = 1;
+    this.tweens.timeScale = 1;
+    this.cameras.main.setFollowOffset(0, 0);
+  }
+
   private pullGems() {
     const r = this.stats.magnet * (this.lulling ? LULL_MAGNET : 1);
     const reach = r * r;
@@ -2295,45 +2906,299 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** A gem goes into the purse (and, with Mending Gems, gives a little energy back). */
   private onGem(g: Sprite) {
     if (!g.active) return;
     g.disableBody(true, true);
     sfx.gem();
-    this.gainXp(g.getData('worth') ?? 1);
+    const worth = (g.getData('worth') as number) ?? 1;
+    this.purse += worth;
+    if (this.stats.gemHeal) this.heal(worth * this.stats.gemHeal);
   }
 
+  /**
+   * The shop, when a wave's lull ends. The game holds. Gems left on the ground are gone (Purse
+   * keeps a share of their worth), and four offers wait, leaning toward what the core has become.
+   */
+  private openShop() {
+    let left = 0;
+    for (const obj of this.gems.getChildren()) {
+      const g = obj as Sprite;
+      if (!g.active) continue;
+      left += (g.getData('worth') as number) ?? 1;
+      g.disableBody(true, true);
+    }
+    this.purse += Math.floor(left * this.stats.keepGems);
+    // Their shots in the air are gone too.
+    for (const obj of this.enemyBullets.getChildren()) (obj as Sprite).disableBody(true, true);
+    this.shops++;
+    this.rerolls = 0;
+    this.offers = rollShop(SHOP_OFFERS, this.stats, this.strongestTrait());
+    this.frozen = true;
+    this.physics.pause();
+    restHum(true);
+    this.ui.updateHud(this.hudState());
+    this.ui.showShop(() => this.shopView(), {
+      buy: (i) => this.buy(i),
+      reroll: () => this.reroll(),
+      next: () => this.closeShop(),
+    });
+  }
+
+  private shopView(): ShopView {
+    return {
+      gems: this.purse,
+      offers: this.offers.map((o) => o && { ...o, price: priceOf(o, this.shops) }),
+      reroll: rerollPrice(this.shops, this.rerolls),
+      gemTint: gemTint(this.gemColour),
+    };
+  }
+
+  private buy(i: number) {
+    const item = this.offers[i];
+    if (!item || this.purse < priceOf(item, this.shops)) return false;
+    this.purse -= priceOf(item, this.shops);
+    item.apply(this.stats, { heal: (n) => this.heal(n) });
+    this.offers[i] = null;
+    this.face.react('joy');
+    // All bought: four new ones, free, rolled as a new shop's (not a reroll, so its price stays) (Max, 2026-12-03).
+    if (this.offers.every((o) => !o)) this.offers = rollShop(SHOP_OFFERS, this.stats, this.strongestTrait());
+    return true;
+  }
+
+  private reroll() {
+    const price = rerollPrice(this.shops, this.rerolls);
+    if (this.purse < price) return false;
+    this.purse -= price;
+    this.rerolls++;
+    this.offers = rollShop(SHOP_OFFERS, this.stats, this.strongestTrait());
+    return true;
+  }
+
+  /** "next wave": the game goes on where it stopped, with a moment's grace. */
+  private closeShop() {
+    this.frozen = false;
+    this.physics.resume();
+    restHum(false);
+    this.invuln = Math.max(this.invuln, GRACE_SECONDS);
+  }
+
+  /** Experience in; each level it fills is banked (with its chime) for the next big pause. The powers grow at once. */
   private gainXp(n: number) {
     this.xp += n;
+    let gained = false;
     while (this.xp >= this.xpToNext()) {
       this.xp -= this.xpToNext();
       this.level++;
+      if (this.pendingLevels === 0) this.bankedAt = this.elapsed;
       this.pendingLevels++;
+      gained = true;
     }
-    if (this.pendingLevels > 0 && !this.frozen) this.offerUpgrade();
+    if (!gained) return;
+    sfx.levelUp();
+    this.face.react('joy');
   }
 
-  private offerUpgrade() {
-    this.frozen = true;
+  /** Whether a big pause should start now (see THINK_BANK): levels banked, enough of them or long enough, and nothing else holding or bending time. */
+  private thinkDue() {
+    if (this.tutorial || this.pendingLevels === 0 || this.hp <= 0) return false;
+    if (this.pendingLevels < THINK_BANK && this.elapsed - this.bankedAt < THINK_WAIT) return false;
+    return this.phaseLeft <= 0 && this.braceLeft <= 0 && this.bulletLeft <= 0 && this.hitStop <= 0;
+  }
+
+  /** The big pause begins: physics holds (the world drifts by hand), the boom goes off, and the camera eases to put the core low. */
+  private startThink() {
+    const trait = this.strongestTrait();
+    this.thinking = { trait, t: 0, open: false, closing: -1, speed: 1 };
+    devLog(`game: big pause (${trait ?? 'no class'}, ${this.pendingLevels} banked)`);
     this.physics.pause();
-    this.ui.updateHud(this.hudState());
+    this.boom(trait);
+    // The camera centres on the core less this offset: centred above it, so the core sits low.
+    this.cameras.main.setFollowOffset(0, this.cameras.main.worldView.height * THINK_LOW);
     restHum(true);
-    sfx.levelUp();
-    this.ui.showLevelUp(rollUpgrades(3, this.stats), (upgrade) => {
-      upgrade.apply(this.stats, { heal: (n) => (this.hp = Math.min(this.stats.maxHp, this.hp + n)) });
-      this.face.react('joy');
-      this.pendingLevels--;
-      if (this.pendingLevels > 0) {
-        this.offerUpgrade();
-      } else {
-        this.frozen = false;
-        this.physics.resume();
-        restHum(false);
+  }
+
+  /**
+   * The boom out of the core: every enemy not charmed is pushed away and stunned, with no damage, and every
+   * enemy shot is gone. Each class's in its own way (see BOOMS), with its ring, its wave through the grid in
+   * its colour, its sound, and at most one glow at the core inside the flash limits.
+   */
+  private boom(trait: Trait | null) {
+    const p = this.player;
+    const kind = trait ?? 'hard';
+    const spec = BOOMS[kind];
+    const colour = trait ? TRAIT_COLOURS[trait] : CORE_WHITE;
+    for (const obj of this.enemies.getChildren()) {
+      const e = obj as Sprite;
+      if (!e.active || e.getData('charmed')) continue;
+      const d = Phaser.Math.Distance.Between(p.x, p.y, e.x, e.y);
+      let reach = Phaser.Math.Linear(spec.near, spec.far, Math.min(1, d / BOOM_REACH));
+      // Brace's wall: nothing is left inside it.
+      if (kind === 'hard') reach = Math.max(reach, spec.ring + 40 - d);
+      const away = d > 0.5 ? Phaser.Math.Angle.Between(p.x, p.y, e.x, e.y) : Math.random() * Math.PI * 2;
+      // With the stun's drag, a push of reach x drag comes to rest about `reach` further out.
+      this.physics.velocityFromRotation(away, reach * STUN_DRAG, (e.body as Phaser.Physics.Arcade.Body).velocity);
+      e.setData({ stun: Infinity, knock: 0, spin: kind === 'calm' ? Phaser.Math.FloatBetween(-1, 1) * STUN_SPIN : 0 });
+    }
+    for (const obj of this.enemyBullets.getChildren()) {
+      const b = obj as Sprite;
+      if (!b.active) continue;
+      if (kind !== 'calm') {
+        b.disableBody(true, true);
+        continue;
       }
+      // Phase's fade rather than pop.
+      b.disableBody(false, false);
+      this.tweens.add({ targets: b, alpha: 0, duration: 320, onComplete: () => b.disableBody(true, true).setAlpha(1) });
+    }
+    this.grid.ripple(p.x, p.y, kind === 'calm' ? 'thinkCalm' : kind === 'rage' ? 'thinkRage' : 'thinkHard');
+    if (kind === 'calm') {
+      this.ghostBeat = 1;
+      sfx.power('phase');
+    } else {
+      this.gridKick = BLAST_KICK_MS / 1000;
+      sfx.boom();
+      sfx.power(kind === 'rage' ? 'burst' : 'brace');
+      if (kind === 'rage') this.cameras.main.shake(220, 0.005);
+    }
+    this.boomRing = { trait, colour, reach: spec.ring, age: 0, after: -1 };
+    this.boomGlow(colour, kind === 'calm' ? FLASH_ALPHA * 0.6 : FLASH_ALPHA);
+  }
+
+  /** One soft glow at the core as it booms, no wider than FLASH_MAX_RADIUS nor brighter than FLASH_ALPHA, sharing the flares' gap. */
+  private boomGlow(colour: number, alpha: number) {
+    const now = this.game.loop.time / 1000;
+    if (now - this.flashAt < FLASH_GAP) return;
+    this.flashAt = now;
+    const full = (2 * FLASH_MAX_RADIUS) / (24 * T);
+    const glow = this.add.image(this.player.x, this.player.y, 'flare').setTint(colour).setDepth(6).setBlendMode(Phaser.BlendModes.ADD).setScale(full * 0.3).setAlpha(alpha);
+    this.tweens.add({ targets: glow, scale: full, alpha: 0, duration: 420, ease: 'Cubic.Out', onComplete: () => glow.destroy() });
+  }
+
+  /**
+   * The boom's ring, drawn each frame on world time (so it hangs in the slowed air). Brace's runs out to its reach
+   * and stands there, swaying a little, until the think ends, then fades. Phase's rolls out thin and soft; rage's fast and hard.
+   */
+  private drawBoom(dt: number) {
+    const g = this.boomFx.clear();
+    const r = this.boomRing;
+    if (!r) return;
+    r.age += dt;
+    if (!this.thinking && r.after < 0) r.after = 0;
+    else if (r.after >= 0) r.after += dt;
+    const p = this.player;
+    const kind = r.trait ?? 'hard';
+    const k = Math.min(1, r.age / BOOM_RING_SECONDS[kind]);
+    const out = 1 - (1 - k) * (1 - k) * (1 - k);
+    if (kind === 'hard') {
+      const fade = r.after < 0 ? 1 : 1 - r.after / WALL_FADE;
+      if (fade <= 0) return void (this.boomRing = null);
+      const sway = k < 1 ? 0 : 2.5 * Math.sin(r.age * 2.2);
+      g.lineStyle(k < 1 ? 7 : 5, r.colour, (k < 1 ? 0.9 : 0.7) * fade).strokeCircle(p.x, p.y, r.reach * out + sway);
+      return;
+    }
+    if (k >= 1) return void (this.boomRing = null);
+    const width = kind === 'calm' ? 1.5 : 4 * (1 - k) + 1.5;
+    g.lineStyle(width, r.colour, (kind === 'calm' ? 0.7 : 0.95) * (1 - k)).strokeCircle(p.x, p.y, r.reach * out);
+  }
+
+  /** While the core thinks, physics holds and the world drifts by hand at its slowed pace. (Bodies follow their sprites when it resumes.) */
+  private drift(dt: number) {
+    this.player.setVelocity(0, 0);
+    for (const group of [this.enemies, this.bullets, this.flares]) {
+      for (const obj of group.getChildren()) {
+        const s = obj as Sprite;
+        if (!s.active) continue;
+        const v = (s.body as Phaser.Physics.Arcade.Body).velocity;
+        s.x += v.x * dt;
+        s.y += v.y * dt;
+      }
+    }
+  }
+
+  /**
+   * The big pause's own clock, on real seconds: the boom at full speed, the world easing down to THINK_SPEED
+   * (and the bubble rising once it's there), holding, then easing back up once the last pick is made.
+   * The camera eases on the same real clock, whatever the frame rate. Returns the world's speed now.
+   */
+  private thinkTime(real: number) {
+    const th = this.thinking!;
+    th.t += real;
+    const lerp = 1 - Math.exp(-real * THINK_CAMERA_RATE);
+    this.cameras.main.setLerp(lerp, lerp);
+    const smooth = (k: number) => k * k * (3 - 2 * k);
+    let speed: number;
+    if (th.closing >= 0) {
+      th.closing += real;
+      const k = Math.min(1, th.closing / THINK_EASE);
+      speed = Phaser.Math.Linear(THINK_SPEED, 1, smooth(k));
+      if (k >= 1) return this.endThink();
+    } else {
+      const k = Phaser.Math.Clamp((th.t - BOOM_SECONDS) / THINK_EASE, 0, 1);
+      speed = Phaser.Math.Linear(1, THINK_SPEED, smooth(k));
+      if (k >= 1 && !th.open) this.openThink();
+    }
+    th.speed = speed;
+    this.time.timeScale = speed;
+    this.tweens.timeScale = speed;
+    return speed;
+  }
+
+  /** The thought bubble rises from the core's head, with the line and the first three choices (leaning to the class). */
+  private openThink() {
+    const th = this.thinking!;
+    th.open = true;
+    const lines = thinkLines(th.trait);
+    const fresh = lines.filter((l) => l !== this.thinkLine);
+    this.thinkLine = Phaser.Utils.Array.GetRandom(fresh.length ? fresh : [...lines]);
+    this.ui.updateHud(this.hudState());
+    this.ui.showThink({
+      trait: th.trait,
+      line: this.thinkLine,
+      picks: this.pendingLevels,
+      roll: () => rollUpgrades(3, this.stats, th.trait),
+      core: () => {
+        const v = this.cameras.main.worldView;
+        return { x: (this.player.x - v.x) / v.width, y: (this.player.y - v.y) / v.height, r: this.coreEdge() / v.height };
+      },
+      pick: (upgrade) => {
+        upgrade.apply(this.stats, { heal: (n) => (this.hp = Math.min(this.stats.maxHp, this.hp + n)) });
+        this.face.react('joy');
+        this.pendingLevels = Math.max(0, this.pendingLevels - 1);
+        this.ui.updateHud(this.hudState());
+      },
+      done: () => this.closeThink(),
     });
+  }
+
+  /** The last pick is made and the bubble has sunk back: the world eases back up, and the camera back to the core. */
+  private closeThink() {
+    const th = this.thinking;
+    if (!th || th.closing >= 0) return;
+    th.closing = 0;
+    this.cameras.main.setFollowOffset(0, 0);
+    restHum(false);
+  }
+
+  /** Back to the fight: full speed, physics on, the camera's usual easing; the stunned stay so a moment more, and the core has a moment's grace. */
+  private endThink() {
+    this.thinking = null;
+    this.invuln = Math.max(this.invuln, GRACE_SECONDS);
+    this.time.timeScale = 1;
+    this.tweens.timeScale = 1;
+    this.physics.resume();
+    this.cameras.main.setLerp(0.15, 0.15);
+    for (const obj of this.enemies.getChildren()) {
+      const e = obj as Sprite;
+      if (e.active && ((e.getData('stun') as number) || 0) > 0) e.setData('stun', STUN_AFTER);
+    }
+    return 1;
   }
 
   private gameOver() {
     this.frozen = true;
+    this.endBulletTime();
+    this.countdown.setVisible(false);
     setHum(false);
     this.physics.pause();
     this.hp = 0;
@@ -2346,6 +3211,11 @@ export class GameScene extends Phaser.Scene {
 }
 
 /** Blends two 0xRRGGBB colours; p = 0 gives `a`, 1 gives `b`. */
+/** A gem's tint: its colour, lifted a little, so the cube's lit top reads brighter than the colour itself. */
+function gemTint(colour: number) {
+  return lerpColor(colour, 0xffffff, 0.35);
+}
+
 function lerpColor(a: number, b: number, p: number) {
   const ch = (shift: number) => Math.round(Phaser.Math.Linear((a >> shift) & 0xff, (b >> shift) & 0xff, p)) << shift;
   return ch(16) | ch(8) | ch(0);

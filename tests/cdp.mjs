@@ -3,11 +3,14 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-export async function open({ out, port, url, width = 844, height = 390, dsf = 1, mobile = false, touch = false }) {
+export async function open({ out, port, url, width = 844, height = 390, dsf = 1, mobile = false, touch = false, warned = true }) {
+  // DEV_PORT: a dev server on another port, when 5173 is taken (say, by another worktree's).
+  if (process.env.DEV_PORT) url = url.replace('127.0.0.1:5173/', `127.0.0.1:${process.env.DEV_PORT}/`);
   mkdirSync(out, { recursive: true });
   const chrome = spawn(process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe', [
     '--headless=new', '--mute-audio', `--remote-debugging-port=${port}`, `--user-data-dir=${join(out, 'profile')}`,
-    '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', 'about:blank',
+    // ANGLE=d3d11 (or gl) draws on the real graphics card instead of in software (phaseperf uses it for frame rates).
+    '--no-first-run', `--use-angle=${process.env.ANGLE || 'swiftshader'}`, '--enable-unsafe-swiftshader', 'about:blank',
   ], { stdio: 'ignore' });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let target;
@@ -56,6 +59,10 @@ export async function open({ out, port, url, width = 844, height = 390, dsf = 1,
     }
     throw new Error('the game never finished loading');
   };
+  // Checks start with the heads-up about flashes already seen on this device, so it doesn't hold the game.
+  // With warned: false (headsuptest) the device is fresh for the first load of this tab only.
+  const seed = warned ? 's.warned = true;' : "if (!sessionStorage.getItem('fresh')) { sessionStorage.setItem('fresh', '1'); delete s.warned; }";
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { const k = 'bullet-shell:save:v1'; const s = JSON.parse(localStorage.getItem(k) || '{}') || {}; ${seed} localStorage.setItem(k, JSON.stringify(s)); } catch {}` });
   await send('Page.navigate', { url }); await sleep(4000); await ready();
   const G = `game.scene.getScene('game')`; const U = `game.scene.getScene('ui')`;
   // Screen position (CSS px) of something laid out in the UI scene.

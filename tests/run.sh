@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the headless-browser checks against a dev server already running on 127.0.0.1:5173.
+# Runs the headless-browser checks against a dev server already running on 127.0.0.1:5173
+# (or on DEV_PORT, when 5173 is taken: DEV_PORT=5174 bash tests/run.sh).
 #
 #   bash tests/run.sh              every check
 #   bash tests/run.sh coretest     just the ones named
@@ -7,13 +8,14 @@
 # Prints each check's failures (or "ALL PASS"), then a summary. See tests/README.md.
 cd "$(dirname "$0")"
 
-if ! curl -s -o /dev/null http://127.0.0.1:5173/; then
-  echo "No dev server on 127.0.0.1:5173. Start one first:" >&2
-  echo "  npx vite --host 127.0.0.1 --port 5173 --strictPort" >&2
+dev_port=${DEV_PORT:-5173}
+if ! curl -s -o /dev/null "http://127.0.0.1:$dev_port/"; then
+  echo "No dev server on 127.0.0.1:$dev_port. Start one first:" >&2
+  echo "  npx vite --host 127.0.0.1 --port $dev_port --strictPort" >&2
   exit 1
 fi
 
-all="basicstest coretest energytest charmtest weapontest rescuetest desktoptest startest cornertest orbtest rotatetest devtest tiptest wavetest powertest abilitytest tutfixtest traitstest broodtest fstest"
+all="basicstest coretest energytest charmtest weapontest rescuetest desktoptest startest cornertest orbtest rotatetest devtest tiptest wavetest powertest abilitytest tutfixtest traitstest broodtest fstest shoptest readtest cardtest rippletest notyettest youagaintest showtest focustest flashtest crowdtest retaketest headsuptest leantest passtest captiontest thinktest qualitytest dragtest"
 failed=""
 for name in ${@:-$all}; do
   echo "== $name"

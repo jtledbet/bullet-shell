@@ -6,36 +6,151 @@ import { pixelRatio } from '../display';
 import { canFullscreen, toggleFullscreen } from '../fullscreen';
 import { devLog } from '../devlog';
 import { refreshMusic } from '../music';
-import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, setDevFlare, setDevShotgun, setLabels, setMuted } from '../storage';
-import { POWER_NAMES, POWER_TIPS, TRAIT_COLOURS, type Trait } from '../traits';
-import type { HudState, MapState } from './GameScene';
-import type { Upgrade } from '../upgrades';
+import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, powerSpot, setDevFlare, setDevShotgun, setMuted, setPowerSpot, type PowerSpot } from '../storage';
+import { CORE_WHITE, POWER_NAMES, POWER_TIPS, TRAIT_COLOURS, type Trait } from '../traits';
+import type { HudState, MapState, ShopActions, ShopView } from './GameScene';
+import type { CardIcon, Upgrade } from '../upgrades';
+import { Starfield } from '../starfield';
 
 const PAD = 32; // clears rounded corners and notches in landscape
 /** Minimap: its radius on screen, and how far into the world its rim reaches. */
 const MAP_R = 44;
 const MAP_RANGE = 1400;
+/**
+ * The gem beside the purse in the shop, the same one that lies in the world, turning (Max, 2026-11-26:
+ * "a gem just like the one on the map... to tie it to the item"): its size, and one turn in this many ms.
+ */
+const PURSE_GEM = 22;
+const PURSE_GEM_TURN_MS = 1400;
 /** Gem radar: how far in from the screen edge the arrow sits, its size, and how strongly it shows. */
 const RADAR_INSET = 22;
 const RADAR_SIZE = 9;
 const RADAR_ALPHA = 0.7;
 /** Ignore taps on a fresh menu briefly, so a thumb lifting mid-fight can't pick for you. */
 const MENU_ARM_MS = 400;
+/**
+ * Menus answer the mouse and the keyboard as well as touch (Max, 2026-11-26: "this should be playable
+ * for anybody"). One button at a time has the focus: it's the teal one; the rest are grey. Pointing
+ * at a button moves the focus there; WASD or the arrow keys move it to the nearest button that way;
+ * Enter presses it. (Space stays pause and resume.) Cards keep their colour and thicken instead.
+ */
+const FOCUS_TEAL = 0x5eead4;
+const REST_GREY = 0x475569;
+const MENU_KEYS: Record<string, [number, number]> = {
+  KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1],
+  KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
+};
+
+/** A button in the open menu: what it is, what pressing it does, and how it looks at rest. */
+interface Focusable {
+  target: Phaser.GameObjects.Shape;
+  press: () => void;
+  /** Plain buttons go teal with the focus; cards (the shop's, a think's choices) keep their own colour and thicken. */
+  plain: boolean;
+  colour: number;
+  width: number;
+  /** Runs as it takes the focus (a think's choice shows its plain words). */
+  show?: () => void;
+  /** Draws its own focus instead of the edge (a think's choice): on, it's lit; any, something in the menu is. */
+  light?: (on: boolean, any: boolean) => void;
+}
+/** Behind a menu: the dimmed game. Menus hide it well; a big pause only dims it, tinted to the class. */
+interface MenuDim {
+  colour: number;
+  alpha: number;
+}
+const MENU_DIM: MenuDim = { colour: 0x020617, alpha: 0.75 };
+/**
+ * The big pause's thought bubble (see GameScene's THINK_BANK). Per class: the dim behind it (the fight shows
+ * through), the cloud's fill and edge, how wide its edge is, and how big its bumps are. Brace's is steady
+ * and solid; phase's thin and wispy, and it bobs; rage's ragged, and it trembles.
+ */
+const THINK_LOOK = {
+  hard: { dim: 0x0f141c, fill: 0x111827, edge: 3, bump: 1.25, ragged: 0 },
+  calm: { dim: 0x06142a, fill: 0x0b1626, edge: 1.5, bump: 0.75, ragged: 0 },
+  rage: { dim: 0x1c0610, fill: 0x1a0b10, edge: 2.5, bump: 1, ragged: 0.45 },
+  none: { dim: 0x020617, fill: 0x0f172a, edge: 2, bump: 1, ragged: 0 },
+} as const;
+const THINK_DIM_ALPHA = 0.42;
+/** The trail of dots from the core's head up to the cloud: room kept for it (px), and the dots' radii from the head up. */
+const THINK_TRAIL = 36;
+const THINK_DOTS = [3.5, 6, 9];
+/** A choice bubble's size bounds (diameter, px), and the gap between them. */
+const THINK_CHOICE_MIN = 96;
+const THINK_CHOICE_MAX = 168;
+const THINK_CHOICE_GAP = 14;
+/**
+ * A choice's fill, and the lit one's look: its fill this share of the way to its colour, its edge this wide, this
+ * much bigger, in this long; while one is lit the others fade to this.
+ */
+const THINK_CHOICE_FILL = 0x1e293b;
+const THINK_LIT_FILL = 0.3;
+const THINK_LIT_EDGE = 5;
+const THINK_LIT_SCALE = 1.08;
+const THINK_LIT_MS = 120;
+const THINK_UNLIT_ALPHA = 0.55;
+/**
+ * Each pick still to come after this one is a cloud behind it (at most THINK_STACK_MAX of them), up and to the right
+ * of the one in front by this share of a bump, so its bumps clear the front one's; each a little darker than the one
+ * in front (its fill times THINK_STACK_FILL).
+ */
+const THINK_STACK_SHIFT = 0.9;
+const THINK_STACK_FILL = 0.8;
+const THINK_STACK_MAX = 2;
+const THINK_STACK_EDGE = [0.7, 0.4];
+/** A pick made: the next cloud comes forward from behind, in this long. */
+const THINK_FORWARD_MS = 220;
+/** The cloud rising (ms), and sinking back into the head after the last pick. */
+const THINK_RISE_MS = 220;
+const THINK_SINK_MS = 280;
 /** The HUD is hidden during the tutorial, then snaps in when the fight starts. */
 const HUD_SNAP_MS = 140;
-/** The build orb at the foot of the live game's pause menu: ember-warm, leading to the preview build. */
-const ORB_SIZE = 26;
-const ORB_TO_NEXT = 0xffb866;
 /** The pause and fullscreen buttons show plainly for this long, then fade back so they don't cover the field. */
 const CORNER_AWAKE_MS = 3000;
 const CORNER_REST_ALPHA = 0.2;
 /** The power button's radius. Its colour comes from the trait driving it. */
 const ABILITY_R = 22;
+/** How far the button reaches from its centre, its outer ring included: a dragged button keeps all of that inside the margin. */
+const ABILITY_RIM = ABILITY_R + 7;
+/** How far its press area reaches from its centre. */
+const ABILITY_HIT = ABILITY_R + 10;
+/**
+ * The power button's depth. In play it sits just under the pause and fullscreen buttons, so a button dragged over them
+ * can't cover them. On the pause menu it sits over everything there, the fullscreen button too, so a drag never ends on another button.
+ */
+const ABILITY_DEPTH = 149;
+const ABILITY_LIFTED = 215;
 /**
  * The card that introduces a power: how long it ignores input after appearing (so a click
  * already on its way can't skip it), and how long it takes to shrink into the button.
  */
 const CARD_ARM_MS = 600;
+/** A photosensitivity heads-up (Max approved the words, 2026-11-26): once per device before play, and always on the pause menu. */
+const HEADS_UP = 'heads up: bright flashes and moving patterns. if light affects you, play with care and stop if you feel unwell.';
+/**
+ * A caption under each of the run's buttons, always shown, so a phone can read them too (Max, 2026-11-26,
+ * on resume, reorient and retire: "am I starting over or am I starting over"; then "Yes, as captions").
+ * His approved words, exactly. The longer tips stay on hover. What carries over between runs: docs/runs.md.
+ */
+const CAPTIONS = {
+  over: {
+    resume: 'a new run as the same core. your class stays and orientation is skipped. levels, upgrades and gems start over.',
+    reorient: 'a new run from orientation. you choose your class again. everything starts over.',
+    retire: 'leave the game for the games page.',
+  },
+  pause: {
+    resume: 'back to this run.',
+    reorient: 'give up this run and start over from orientation.',
+    retire: 'end this run and leave for the games page.',
+  },
+} as const;
+/** A caption's size, its gap under its button, and the room kept between it and the next button down. */
+const CAPTION_SIZE = 12;
+const CAPTION_GAP = 4;
+const CAPTION_ROOM = 10;
+/** A menu button's height; on a short screen the pause menu's may shrink to the smaller one, so the captions fit. */
+const MENU_BUTTON_H = 56;
+const MENU_BUTTON_MIN_H = 40;
 const CARD_SHRINK_MS = 420;
 /** The third nudge for a player who hasn't done anything: one quiet word under the core. */
 const NUDGE_WORD = 'move';
@@ -44,6 +159,80 @@ const FONT = 'system-ui, sans-serif';
 const SITE_URL = 'https://ledsec.dev/games/';
 /** Half the centre-to-centre gap between two side-by-side menu buttons. */
 const PAIR_OFFSET = 98;
+/**
+ * The shop: the gap between its cards, and the room kept clear above them for the corner buttons
+ * (and the badges on the cards' top edges). The cards give up as much height as they move down,
+ * so the buttons under them stay put.
+ */
+/** The pause menu's stars drift left: the far layer at 0.04 of this (px a second), the near one at 0.2. */
+const STAR_TRAVEL = 100;
+const SHOP_GAP = 12;
+const SHOP_TOP_MIN = 88;
+const SHOP_CARD_ROOM = 168;
+/** The round badge on a card's top edge, and the icon inside it. */
+const BADGE_R = 14;
+const BADGE_ICON = 18;
+/** How far a card's words move down to clear its badge. */
+const BADGE_ROOM = 6;
+/** A card that grows no tree (the second-wind cards) keeps the plain teal. */
+const CARD_PLAIN = 0x5eead4;
+const hexOf = (colour: number) => `#${colour.toString(16).padStart(6, '0')}`;
+
+/** What a card shows: its name and lines, and optionally its tree's colour and its icon. */
+interface CardFace {
+  name: string;
+  desc: string;
+  tip?: string;
+  trait?: Trait | null;
+  icon?: CardIcon;
+}
+
+/** What a big pause's think needs from the game (GameScene.openThink). */
+export interface ThinkSpec {
+  trait: Trait | null;
+  /** The core's line, already chosen. */
+  line: string;
+  /** How many picks: the levels banked. */
+  picks: number;
+  /** Three fresh choices, leaning to the class. */
+  roll: () => Upgrade[];
+  /** Where the core is: shares of the view across and down, and its radius as a share of the view's height. */
+  core: () => { x: number; y: number; r: number };
+  /** A choice taken: the game applies it. */
+  pick: (u: Upgrade) => void;
+  /** The last pick made and the bubble gone. */
+  done: () => void;
+}
+
+/** A colour (0xRRGGBB) with each channel times k: below 1, darker. */
+function shade(c: number, k: number) {
+  const ch = (s: number) => Math.min(255, Math.round(((c >> s) & 255) * k)) << s;
+  return ch(16) | ch(8) | ch(0);
+}
+
+/** Colour a moved k of the way (0..1) to colour b. */
+function mix(a: number, b: number, k: number) {
+  const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - k) + ((b >> s) & 255) * k) << s;
+  return ch(16) | ch(8) | ch(0);
+}
+
+/**
+ * The bumps round a thought cloud's body (x, y, w, h): circles of radius r centred along its edges, about 1.6 r
+ * apart. `ragged` (0..1) varies their sizes, the same way every time, so a rebuilt cloud doesn't flicker.
+ */
+function cloudBumps(x: number, y: number, w: number, h: number, r: number, ragged: number) {
+  const out: { x: number; y: number; r: number }[] = [];
+  let k = 0;
+  const size = () => {
+    const n = Math.sin(++k * 12.9898) * 43758.5453;
+    return r * (1 + ragged * 2 * (n - Math.floor(n) - 0.5));
+  };
+  const nx = Math.max(2, Math.round(w / (r * 1.6)));
+  const ny = Math.max(1, Math.round(h / (r * 1.6)));
+  for (let i = 0; i <= nx; i++) out.push({ x: x + (w * i) / nx, y, r: size() }, { x: x + (w * i) / nx, y: y + h, r: size() });
+  for (let j = 1; j < ny; j++) out.push({ x, y: y + (h * j) / ny, r: size() }, { x: x + w, y: y + (h * j) / ny, r: size() });
+  return out;
+}
 
 /** An explanation, plain or with a bold title over it. */
 type TipText = string | { title: string; text: string };
@@ -75,6 +264,14 @@ export class UIScene extends Phaser.Scene {
   /** The power's name beside its button: always on desktop, and on phones when labels are on. */
   private abilityCaption!: Phaser.GameObjects.Text;
   private abilityReady = false;
+  /**
+   * The power button on the pause menu, where it can be dragged anywhere (Max, 2026-11-27): whether it's up there now,
+   * and the drag under way: which pointer, where the button sits from it, and where the button has got to.
+   */
+  private powerLifted = false;
+  private powerDrag?: { id: number; dx: number; dy: number; at?: PowerSpot };
+  /** The power button's press area (a square round it, Phaser's default for a shape). */
+  private abilityZone!: Phaser.GameObjects.Arc;
   /** Powers already introduced this visit. Each gets its card once, the first time it appears; the set outlives restarts. */
   private introduced = new Set<Trait>();
   private powerCard?: Phaser.GameObjects.Container;
@@ -96,8 +293,17 @@ export class UIScene extends Phaser.Scene {
   /** Desktop: hover areas over the health bar and the experience strip. */
   private hpZone?: Phaser.GameObjects.Zone;
   private xpZone?: Phaser.GameObjects.Zone;
-  private orb?: Phaser.GameObjects.Image;
+  /** The stars behind the pause menu: where they sit, the layer they're drawn on (while it's open), and how far they've drifted. */
+  private starfield = new Starfield();
+  private stars?: Phaser.GameObjects.Graphics;
+  private starTravel = 0;
   private info!: Phaser.GameObjects.Text;
+  /** Health as numbers beside its bar, and frames a second beside that (Max, 2026-11-26). */
+  private vitals!: Phaser.GameObjects.Text;
+  private fpsText!: Phaser.GameObjects.Text;
+  private fpsAt = 0;
+  /** Gems on screen that turn (the shop's, beside the purse). */
+  private spinners: Phaser.GameObjects.Image[] = [];
   /** Whether the HUD (bars, info line, minimap, gem radar) is showing; off during the tutorial. */
   private hudShown = false;
   private hint?: Phaser.GameObjects.Text;
@@ -105,6 +311,27 @@ export class UIScene extends Phaser.Scene {
   /** Rebuilds the open menu's contents for the current screen size. */
   private menuBuild?: () => Phaser.GameObjects.GameObject[];
   private menuOpenedAt = 0;
+  private menuDim: MenuDim = MENU_DIM;
+  /**
+   * The big pause's think while it's up: what the game asked for, the choices showing, picks made, whether its
+   * cloud has risen yet and is sinking now, and the cloud (with the trail and the line) for its motion each frame.
+   */
+  private thought?: {
+    spec: ThinkSpec;
+    choices: Upgrade[];
+    done: number;
+    risen: boolean;
+    sinking: boolean;
+    cloud?: Phaser.GameObjects.Container;
+    trail?: Phaser.GameObjects.Graphics;
+    line?: Phaser.GameObjects.Text;
+    bubbles: Phaser.GameObjects.Container[];
+    tip?: Phaser.GameObjects.Text;
+    at: { x: number; y: number };
+    /** How many clouds wait behind the front one; set when a pick is made, so the next comes forward. */
+    stack?: number;
+    forward?: boolean;
+  };
   /** Dev builds only: what the tutorial noticed. */
   private debugText?: Phaser.GameObjects.Text;
 
@@ -122,6 +349,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   create() {
+    this.input.keyboard?.on('keydown', (ev: KeyboardEvent) => this.menuKey(ev));
     this.menu = this.menuBuild = undefined;
     this.cameras.main.setOrigin(0, 0).setZoom(pixelRatio());
     // Right-click does nothing, including the browser's own menu.
@@ -133,6 +361,8 @@ export class UIScene extends Phaser.Scene {
     this.map = this.add.graphics();
     this.radar = this.add.graphics();
     this.info =this.label(PAD, PAD + 22, '', { fontSize: '15px', color: '#cbd5e1' });
+    this.vitals = this.label(0, PAD + 6, '', { fontSize: '12px', color: '#cbd5e1' }).setOrigin(0, 0.5);
+    this.fpsText = this.label(0, PAD + 6, '', { fontSize: '12px', color: '#64748b' }).setOrigin(0, 0.5);
 
     const pauseBg = this.add.rectangle(0, 0, 44, 44, 0x1e293b, 0.7).setStrokeStyle(2, 0x334155);
     const pauseIcon = this.add.graphics().fillStyle(0xe2e8f0).fillRect(-8, -10, 5, 20).fillRect(3, -10, 5, 20);
@@ -147,24 +377,32 @@ export class UIScene extends Phaser.Scene {
     if (!this.sys.game.device.input.touch) {
       const shown = (text: string) => () => (this.hudShown && !this.menu ? text : '');
       this.hpZone = this.tip(this.add.zone(PAD, PAD - 6, 260, 24).setOrigin(0).setInteractive(), shown('Your energy. Hits take it, and so does every shot you fire. Firing alone can never take the last of it.'));
-      this.xpZone = this.tip(this.add.zone(0, 0, 100, 10).setOrigin(0).setInteractive(), shown('Gems fill this. When it is full you gain a level and choose a card.'));
-      this.mapZone = this.tip(this.add.zone(-999, -999, MAP_R * 2, MAP_R * 2).setInteractive(), shown('A map of what is around you. Green dots are gems, for leveling up. White dots are energy, which heals you. Red dots are enemies.'));
+      this.xpZone = this.tip(this.add.zone(0, 0, 100, 10).setOrigin(0).setInteractive(), shown('Kills and souls fill this. When it is full you gain a level and choose a card.'));
+      this.mapZone = this.tip(this.add.zone(-999, -999, MAP_R * 2, MAP_R * 2).setInteractive(), shown('A map of what is around you. Green dots are gems. White dots are energy, which heals you. Red dots are enemies.'));
     }
 
-    // The ability button: tap (or right-click anywhere on desktop). Hidden until the core has a trait.
+    // The ability button: tap (or right-click anywhere on desktop). Hidden until the core has a trait. On the pause menu, a press drags it instead.
     this.abilityGfx = this.add.graphics();
-    const abilityZone = this.add.circle(0, 0, ABILITY_R + 10, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    const abilityZone = this.add.circle(0, 0, ABILITY_HIT, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    this.abilityZone = abilityZone;
     abilityZone.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      if (p.button === 0) this.onAbilityRequested?.();
+      if (p.button !== 0) return;
+      if (this.powerLifted) this.grabPower(p);
+      else this.onAbilityRequested?.();
     });
-    this.tip(abilityZone, () => (this.abilityTrait ? powerTip(this.abilityTrait) : ''));
+    this.tip(abilityZone, () => (this.abilityTrait && !this.powerDrag ? powerTip(this.abilityTrait) : ''));
+    this.powerLifted = false;
+    this.powerDrag = undefined;
+    this.input.on('pointermove', this.dragPower, this);
+    this.input.on('pointerup', this.dropPower, this);
+    this.input.on('pointerupoutside', this.dropPower, this);
     // On desktop the button always carries the key that uses it.
     const abilityKey = this
       .label(0, 0, POWER.glyph, { fontSize: '16px', fontStyle: 'bold', color: '#f8fafc' })
       .setOrigin(0.5)
       .setAlpha(0.85)
       .setVisible(!this.sys.game.device.input.touch);
-    this.ability = this.add.container(0, 0, [this.abilityGfx, abilityKey, abilityZone]).setDepth(150).setVisible(false);
+    this.ability = this.add.container(0, 0, [this.abilityGfx, abilityKey, abilityZone]).setDepth(ABILITY_DEPTH).setVisible(false);
     this.abilityCaption = this.label(0, 0, '', { fontSize: '13px', color: '#cbd5e1' }).setOrigin(1, 0.5).setDepth(150).setVisible(false);
     this.abilityReady = false;
     // The old scene's objects are gone after a restart.
@@ -201,7 +439,7 @@ export class UIScene extends Phaser.Scene {
     });
 
     this.hud.setAlpha(0);
-    this.info.setAlpha(0);
+    [this.info, this.vitals, this.fpsText].forEach((t) => t.setAlpha(0));
     this.hudShown = false;
     this.hint = this.label(this.w / 2, this.h - PAD, this.hintText(), { fontSize: '15px', color: '#94a3b8' }).setOrigin(0.5, 1);
     this.time.delayedCall(6000, () => this.dismissHint());
@@ -244,12 +482,19 @@ export class UIScene extends Phaser.Scene {
     this.tweens.add({ targets: word, alpha: 0.9, duration: dy > 0 ? 1000 : 180, hold: dy > 0 ? 2000 : 700, yoyo: true, onComplete: () => word.destroy() });
   }
 
-  update() {
+  update(_time: number, delta: number) {
     if (this.hint && this.sticks?.touched) this.dismissHint();
-    // The build orb breathes.
-    if (this.orb?.active) {
-      const breath = (Math.sin(this.time.now / 520) + 1) / 2;
-      this.orb.setDisplaySize(ORB_SIZE + 5 * breath, ORB_SIZE + 5 * breath).setAlpha(0.7 + 0.3 * breath);
+    this.moveThought();
+    // The shop's gem turns, like a coin seen edge-on; ones whose menu has closed drop out.
+    if (this.spinners.length) {
+      this.spinners = this.spinners.filter((g) => g.active);
+      const turn = Math.abs(Math.cos((Math.PI * this.time.now) / PURSE_GEM_TURN_MS));
+      for (const g of this.spinners) g.scaleX = g.scaleY * turn;
+    }
+    // The pause menu's stars drift.
+    if (this.stars?.active) {
+      this.starTravel += (delta / 1000) * STAR_TRAVEL;
+      this.starfield.draw(this.stars.clear(), this.w, this.h, this.starTravel);
     }
   }
 
@@ -258,6 +503,7 @@ export class UIScene extends Phaser.Scene {
     this.hint?.setPosition(this.w / 2, this.h - PAD);
     if (this.powerCard && !this.powerCard.getData('closing')) this.powerCard.setPosition(this.w / 2, this.h / 2);
     if (this.menu) this.buildMenu();
+    if (this.powerLifted) this.placePower();
   }
 
   updateHud(s: HudState) {
@@ -273,7 +519,7 @@ export class UIScene extends Phaser.Scene {
     if (s.tutorial) {
       this.hudShown = false;
       this.hud.clear().setAlpha(0);
-      this.info.setAlpha(0);
+      [this.info, this.vitals, this.fpsText].forEach((t) => t.setAlpha(0));
       this.map.clear();
       this.radar.clear();
       this.drawAbility(null);
@@ -281,18 +527,27 @@ export class UIScene extends Phaser.Scene {
     }
     if (!this.hudShown) {
       this.hudShown = true;
-      this.tweens.add({ targets: [this.hud, this.info], alpha: { from: 0, to: 1 }, duration: HUD_SNAP_MS, ease: 'Cubic.Out' });
+      this.tweens.add({ targets: [this.hud, this.info, this.vitals, this.fpsText], alpha: { from: 0, to: 1 }, duration: HUD_SNAP_MS, ease: 'Cubic.Out' });
     }
 
     g.fillStyle(0x1e293b).fillRoundedRect(PAD, PAD, barW, 12, 6);
     const hpW = Math.max(0, (s.hp / s.maxHp) * barW);
     // Rounded rects glitch when narrower than their corner radius.
     if (hpW > 0) g.fillStyle(0xf43f5e).fillRoundedRect(PAD, PAD, hpW, 12, Math.min(6, hpW / 2));
+    // The numbers beside the bar; frames a second beside them, redrawn twice a second (text costs a redraw each change).
+    this.vitals.setText(`${Math.ceil(Math.max(0, s.hp))}/${Math.round(s.maxHp)}`).setX(PAD + barW + 10);
+    if (this.time.now >= this.fpsAt) {
+      this.fpsAt = this.time.now + 500;
+      this.fpsText.setText(`${Math.round(this.game.loop.actualFps)} fps`);
+    }
+    this.fpsText.setX(this.vitals.x + this.vitals.width + 12);
 
     g.fillStyle(0x1e293b).fillRect(0, 0, w, 5);
     g.fillStyle(0x4ade80).fillRect(0, 0, (s.xp / s.xpNext) * w, 5);
+    // Levels banked for the next big pause: a pip each, just under the strip's start (no words).
+    for (let i = 0; i < Math.min(s.banked, 9); i++) g.fillCircle(PAD + 4 + i * 11, 13, 3);
 
-    this.info.setText(`lv ${s.level}   ${clock(s.elapsed)}   ${s.kills} ${s.hell ? 'kills' : 'souls'}`);
+    this.info.setText(`lv ${s.level}   ${clock(s.elapsed)}   ${s.kills} ${s.hell ? 'kills' : 'souls'}   ${s.gems} gems`);
     this.drawRadar(s.gemArrow);
     this.drawAbility(s.ability);
   }
@@ -348,10 +603,9 @@ export class UIScene extends Phaser.Scene {
     this.abilityCaption
       .setVisible(labelsOn() || !touch)
       .setText(POWER_NAMES[a.trait])
-      .setOrigin(touch ? 1 : 0, 0.5)
-      .setPosition(touch ? x - ABILITY_R - 14 : x + ABILITY_R + 14, y + bob)
       .setAngle(Phaser.Math.FloatBetween(-shake, shake) * 2.5)
       .setAlpha(ready ? 1 : 0.5);
+    this.placeAbilityCaption(x, y + bob);
     const g = this.abilityGfx.clear();
     g.fillStyle(colour, ready ? 0.45 : 0.14).fillCircle(0, 0, ABILITY_R);
     g.lineStyle(3, colour, 0.2).strokeCircle(0, 0, ABILITY_R + 5);
@@ -370,10 +624,110 @@ export class UIScene extends Phaser.Scene {
     if (appearing) sfx.ready();
   }
 
-  /** Where the power button sits. Phones: just above where the right thumb rests. Desktop: top left, under the health bar, where the eye already goes. */
+  /**
+   * Where the power button sits. Phones: just above where the right thumb rests. Desktop: top left, under the health bar,
+   * where the eye already goes. Once dragged on the pause menu, wherever it was left (powerRoom).
+   */
   private abilitySpot() {
+    const spot = this.powerDrag?.at ?? powerSpot();
+    if (spot) {
+      const r = this.powerRoom();
+      return { x: r.x + spot.x * r.w, y: r.y + spot.y * r.h };
+    }
     const touch = this.sys.game.device.input.touch;
     return { x: touch ? this.w - PAD - 64 : PAD + ABILITY_R + 5, y: touch ? this.h - PAD - 150 : PAD + 58 + ABILITY_R };
+  }
+
+  /**
+   * The room the power button's centre can move in: the screen, less the margin and the button's own reach, so all of
+   * it stays on screen. On phones only the right half, with all of its press area right of the middle: the left half
+   * is where the move thumb lands (Max, 2026-11-28: "it should remain on the right side"). A dragged spot is kept as
+   * shares of this, so it holds its place through a resize or a turn.
+   */
+  private powerRoom() {
+    const edge = PAD + ABILITY_RIM;
+    const x = this.sys.game.device.input.touch ? Math.max(edge, this.w / 2 + ABILITY_HIT) : edge;
+    return { x, y: edge, w: Math.max(0, this.w - edge - x), h: Math.max(0, this.h - 2 * edge) };
+  }
+
+  /** The power's name beside its button: on its left on phones, on its right on desktop; on the other side where there's no room. */
+  private placeAbilityCaption(x: number, y: number) {
+    const c = this.abilityCaption;
+    const gap = ABILITY_R + 14;
+    let left = this.sys.game.device.input.touch;
+    if (left && x - gap - c.width < PAD) left = false;
+    else if (!left && x + gap + c.width > this.w - PAD) left = true;
+    c.setOrigin(left ? 1 : 0, 0.5).setPosition(left ? x - gap : x + gap, y);
+  }
+
+  /** The power button and its name at their spot, still (no tremble or bob): on the pause menu. */
+  private placePower() {
+    const { x, y } = this.abilitySpot();
+    this.ability.setPosition(x, y);
+    this.placeAbilityCaption(x, y);
+    this.abilityCaption.setAngle(0);
+  }
+
+  /**
+   * The pause menu is up: the power button (and its name, where it shows) comes up over it, where it can be dragged
+   * anywhere (Max, 2026-11-27). Only if it was showing in play.
+   */
+  private liftPower(shown: boolean, named: boolean) {
+    if (!shown) return;
+    this.powerLifted = true;
+    this.ability.setDepth(ABILITY_LIFTED).setVisible(true);
+    this.abilityCaption.setDepth(ABILITY_LIFTED).setVisible(named);
+    this.placePower();
+  }
+
+  /** The pause menu is gone: the button goes back under, hidden until the next frame of play draws it, as after any menu. */
+  private lowerPower() {
+    if (!this.powerLifted) return;
+    this.dropPower();
+    this.powerLifted = false;
+    this.ability.setDepth(ABILITY_DEPTH).setVisible(false);
+    this.abilityCaption.setDepth(150).setVisible(false);
+  }
+
+  /** A press on the lifted button: it follows that pointer, keeping where it was held. */
+  private grabPower(p: Phaser.Input.Pointer) {
+    if (this.powerDrag) return;
+    const zoom = this.cameras.main.zoom;
+    const { x, y } = this.abilitySpot();
+    this.powerDrag = { id: p.id, dx: x - p.x / zoom, dy: y - p.y / zoom };
+    this.hideTip();
+    this.capturePointer(true);
+  }
+
+  /**
+   * While it's dragged, the button's press area covers the whole screen (it sits over everything on the pause menu), so the
+   * pointer can never slip off it onto another button: nothing else is hovered, takes the focus, explains itself or hears the
+   * pointer let go. Then it's its own size again.
+   */
+  private capturePointer(on: boolean) {
+    const area = this.abilityZone.input?.hitArea as Phaser.Geom.Rectangle | undefined;
+    const z = this.abilityZone;
+    const reach = on ? 4 * Math.max(this.w, this.h) : 0;
+    area?.setTo(-reach, -reach, z.width + 2 * reach, z.height + 2 * reach);
+  }
+
+  private dragPower(p: Phaser.Input.Pointer) {
+    const d = this.powerDrag;
+    if (!d || d.id !== p.id || !this.powerLifted) return;
+    const zoom = this.cameras.main.zoom;
+    const r = this.powerRoom();
+    const share = (at: number, from: number, size: number) => (size > 0 ? Phaser.Math.Clamp((at - from) / size, 0, 1) : 0.5);
+    d.at = { x: share(p.x / zoom + d.dx, r.x, r.w), y: share(p.y / zoom + d.dy, r.y, r.h) };
+    this.placePower();
+  }
+
+  /** The drag ends: the spot is kept on this device. A press that never moved leaves the button where it was. */
+  private dropPower(p?: Phaser.Input.Pointer) {
+    const d = this.powerDrag;
+    if (!d || (p && d.id !== p.id)) return;
+    this.powerDrag = undefined;
+    this.capturePointer(false);
+    if (d.at) setPowerSpot(d.at);
   }
 
   /** Whether this power still needs its card this visit. */
@@ -447,6 +801,33 @@ export class UIScene extends Phaser.Scene {
     });
   }
 
+  /** Once per device, before anything moves: the heads-up about flashes on a card, held until a tap, click, Enter or Space. */
+  showHeadsUp(done: () => void) {
+    const touch = this.sys.game.device.input.touch;
+    const width = Math.min(380, this.w - 2 * PAD);
+    const what = this.label(0, 0, HEADS_UP, { fontSize: '15px', color: '#e2e8f0', wordWrap: { width: width - 40 }, lineSpacing: 4, align: 'center' }).setOrigin(0.5, 0);
+    const how = this.label(0, 0, touch ? 'tap to begin' : 'click to begin', { fontSize: '13px', color: '#94a3b8' }).setOrigin(0.5, 0);
+    const height = 24 + what.height + 16 + how.height + 22;
+    what.setPosition(0, -height / 2 + 24);
+    how.setPosition(0, what.y + what.height + 16);
+    const bg = this.add.rectangle(0, 0, width, height, 0x0b1222, 0.95).setStrokeStyle(1.5, 0x94a3b8, 0.6);
+    const card = this.add.container(this.w / 2, this.h / 2, [bg, what, how]).setDepth(450).setAlpha(0);
+    this.tweens.add({ targets: card, alpha: 1, duration: 200 });
+    const keys = ['ENTER', 'SPACE'];
+    const close = () => {
+      if (!card.active || card.getData('closing')) return;
+      card.setData('closing', true);
+      this.input.off('pointerdown', close);
+      keys.forEach((k) => this.input.keyboard?.off(`keydown-${k}`, close));
+      this.tweens.add({ targets: card, alpha: 0, duration: 200, onComplete: () => { card.destroy(); done(); } });
+    };
+    this.time.delayedCall(CARD_ARM_MS, () => {
+      if (!card.active) return;
+      this.input.on('pointerdown', close);
+      keys.forEach((k) => this.input.keyboard?.on(`keydown-${k}`, close));
+    });
+  }
+
   /**
    * The minimap: what is around the core, out to MAP_RANGE. Gems beyond that sit on the rim, so
    * it still points the way to them. Phones keep the right side for the power button, so there it
@@ -493,16 +874,209 @@ export class UIScene extends Phaser.Scene {
     g.fillStyle(m.colour, 1).fillCircle(cx, cy, 2.5);
   }
 
-  showLevelUp(choices: Upgrade[], onPick: (u: Upgrade) => void) {
-    this.showCards('Level up!', choices, onPick);
+  /**
+   * The big pause's think (see GameScene's THINK_BANK): a thought bubble rising from the core's head, with the
+   * core's line, the choices inside it as smaller bubbles in their tree's colour, a cloud behind it for each pick
+   * still to come after this one (Max, 2026-11-27: the dots were too subtle), and the focused choice's plain words
+   * under them. The fight shows through around it, dimmed. Each pick floats into
+   * the core and three new choices come, until the bank is spent; then the cloud sinks back into the head.
+   * Desktop: hovering (or the keys) lights a choice and shows its words, a click (or Enter) takes it. Phone: nothing
+   * is lit at first; a tap lights a choice and shows its words, and a tap on the lit one takes it.
+   */
+  showThink(spec: ThinkSpec) {
+    this.thought = { spec, choices: spec.roll(), done: 0, risen: false, sinking: false, bubbles: [], at: { x: 0, y: 0 } };
+    this.openMenu(() => this.thinkItems(), { colour: THINK_LOOK[spec.trait ?? 'none'].dim, alpha: THINK_DIM_ALPHA });
+  }
+
+  /** The think's cloud, laid out for the screen: as big as fits between the top and a trail's room above the core's head. */
+  private thinkItems(): Phaser.GameObjects.GameObject[] {
+    const th = this.thought!;
+    const { spec } = th;
+    const { w, h } = this;
+    const look = THINK_LOOK[spec.trait ?? 'none'];
+    const colour = spec.trait ? TRAIT_COLOURS[spec.trait] : CORE_WHITE;
+    const core = spec.core();
+    const cx = core.x * w;
+    const head = (core.y - core.r) * h;
+    const bump = Phaser.Math.Clamp(h * 0.035, 9, 20) * look.bump;
+    const bottom = Math.max(200, head - THINK_TRAIL);
+    // The clouds behind, one per pick still to come after this one. Room for as many as the think began with, above and
+    // to the right, so the cloud keeps its size and place from pick to pick.
+    const behind = Phaser.Math.Clamp(spec.picks - th.done - 1, 0, THINK_STACK_MAX);
+    const step = Math.round(bump * THINK_STACK_SHIFT);
+    const lift = Phaser.Math.Clamp(spec.picks - 1, 0, THINK_STACK_MAX) * step;
+    // Inside the body: the line, the choices (with room for their badges), two lines of plain words.
+    // Under the line, room for the choices' badges above their bubbles.
+    const fixed = 10 + 26 + BADGE_R + BADGE_ROOM + 8 + 32 + 8;
+    const wide = Math.min(w - 2 * PAD, 640) - 2 * bump - lift;
+    const d = Phaser.Math.Clamp(Math.min(bottom - 6 - 2 * bump - fixed - lift, (wide - 2 * THINK_CHOICE_GAP - 40) / 3), THINK_CHOICE_MIN, THINK_CHOICE_MAX);
+    const bodyW = Math.min(wide, Math.max(3 * d + 2 * THINK_CHOICE_GAP + 40, 380));
+    const bodyH = fixed + d;
+    // The cloud hangs from its bottom middle, just above the trail, over the core (kept on screen).
+    const ax = Phaser.Math.Clamp(cx, PAD + bodyW / 2 + bump, w - PAD - bodyW / 2 - bump - lift);
+    const ay = bottom;
+    const top = -bump - bodyH;
+    const g = this.add.graphics();
+    // Bumps all round the body. Its edge: every bump and the body a little larger in the class colour, then the fill over them, so only the outer line shows.
+    const bumps = cloudBumps(-bodyW / 2, top, bodyW, bodyH, bump, look.ragged);
+    const corner = Math.min(bump * 2, 24);
+    // The clouds behind, the furthest first: the same cloud, its edge fainter the further back.
+    const backs: Phaser.GameObjects.Graphics[] = [];
+    for (let k = behind; k >= 1; k--) {
+      const b = this.add.graphics().setPosition(k * step, -k * step);
+      b.fillStyle(colour, THINK_STACK_EDGE[k - 1]);
+      for (const p of bumps) b.fillCircle(p.x, p.y, p.r + look.edge);
+      b.fillRoundedRect(-bodyW / 2 - look.edge, top - look.edge, bodyW + 2 * look.edge, bodyH + 2 * look.edge, corner);
+      b.fillStyle(shade(look.fill, THINK_STACK_FILL ** k), 1);
+      for (const p of bumps) b.fillCircle(p.x, p.y, p.r);
+      b.fillRoundedRect(-bodyW / 2, top, bodyW, bodyH, corner);
+      backs.push(b);
+    }
+    g.fillStyle(colour, 1);
+    for (const b of bumps) g.fillCircle(b.x, b.y, b.r + look.edge);
+    g.fillRoundedRect(-bodyW / 2 - look.edge, top - look.edge, bodyW + 2 * look.edge, bodyH + 2 * look.edge, corner);
+    g.fillStyle(look.fill, 1);
+    for (const b of bumps) g.fillCircle(b.x, b.y, b.r);
+    g.fillRoundedRect(-bodyW / 2, top, bodyW, bodyH, corner);
+    const line = this.label(0, top + 10, spec.line, { fontSize: '20px', fontStyle: 'bold', color: '#f8fafc' }).setOrigin(0.5, 0);
+    const tip = this
+      .label(0, top + 10 + 26 + BADGE_R + BADGE_ROOM + d + 8, '', { fontSize: '12px', color: '#cbd5e1', align: 'center', wordWrap: { width: bodyW - 24 }, lineSpacing: 2 })
+      .setOrigin(0.5, 0);
+    th.tip = tip;
+    const cy = top + 10 + 26 + BADGE_R + BADGE_ROOM + d / 2;
+    th.bubbles = th.choices.map((u, i) => this.thinkChoice(u, i, (i - (th.choices.length - 1) / 2) * (d + THINK_CHOICE_GAP), cy, d));
+    const front = this.add.container(0, 0, [g, line, tip, ...th.bubbles]);
+    const cloud = this.add.container(ax, ay, [...backs, front]);
+    th.stack = behind;
+    if (th.forward) {
+      // A pick made: the next cloud comes forward from behind.
+      th.forward = false;
+      front.setPosition(step, -step).setAlpha(0.6);
+      this.tweens.add({ targets: front, x: 0, y: 0, alpha: 1, duration: THINK_FORWARD_MS, ease: 'Cubic.Out' });
+    }
+    th.cloud = cloud;
+    th.line = line;
+    th.at = { x: ax, y: ay };
+    // The trail: dots rising from the core's head to the cloud, bigger as they go.
+    const trail = this.add.graphics();
+    THINK_DOTS.forEach((r, i) => {
+      const k = (i + 1) / (THINK_DOTS.length + 1);
+      const x = Phaser.Math.Linear(cx, ax, k);
+      const y = Phaser.Math.Linear(head - 4, ay + bump * 0.4, k);
+      trail.fillStyle(colour, 1).fillCircle(x, y, r + look.edge).fillStyle(look.fill, 1).fillCircle(x, y, r);
+    });
+    th.trail = trail;
+    if (!th.risen) {
+      // It rises: the trail first, then the cloud swelling out of it.
+      th.risen = true;
+      trail.setAlpha(0);
+      cloud.setAlpha(0).setScale(0.5);
+      this.tweens.add({ targets: trail, alpha: 1, duration: 160 });
+      this.tweens.add({ targets: cloud, alpha: 1, scale: 1, delay: 120, duration: THINK_RISE_MS, ease: 'Back.Out' });
+    }
+    return [trail, cloud, this.versionLabel()];
+  }
+
+  /** One choice in the cloud: a round bubble in its tree's colour, its name and what it does, and its icon badge on top. */
+  private thinkChoice(u: Upgrade, i: number, x: number, y: number, d: number) {
+    const th = this.thought!;
+    const colour = u.trait ? TRAIT_COLOURS[u.trait] : CARD_PLAIN;
+    const big = d >= 140;
+    const bubble = this.add.circle(0, 0, d / 2, THINK_CHOICE_FILL).setStrokeStyle(2, colour);
+    const name = this.label(0, 0, u.name, { fontSize: big ? '15px' : '14px', fontStyle: 'bold', color: '#f8fafc', align: 'center', wordWrap: { width: d * 0.8 } }).setOrigin(0.5, 0);
+    const desc = this.label(0, 0, u.desc, { fontSize: big ? '13px' : '12px', color: hexOf(colour), align: 'center', wordWrap: { width: d * 0.76 }, lineSpacing: 1 }).setOrigin(0.5, 0);
+    // The words sit a little below the middle, clear of the badge; centred when they fill the bubble.
+    const words = name.height + 3 + desc.height;
+    name.setY(Phaser.Math.Clamp((d * 0.8 - words) / 2, 0, 4) - words / 2);
+    desc.setY(name.y + name.height + 3);
+    const group = this.add.container(x, y, [bubble, name, desc, ...this.cardBadge(0, -d / 2, u.icon, colour)]).setData('y', y);
+    bubble.setInteractive({ hitArea: new Phaser.Geom.Circle(d / 2, d / 2, d / 2), hitAreaCallback: Phaser.Geom.Circle.Contains, useHandCursor: true });
+    // Lit, it fills with its colour, its edge thickens and it swells; the others fade (Max, 2026-11-27: "make it obvious").
+    const light = (on: boolean, any: boolean) => {
+      bubble.setFillStyle(on ? mix(THINK_CHOICE_FILL, colour, THINK_LIT_FILL) : THINK_CHOICE_FILL).setStrokeStyle(on ? THINK_LIT_EDGE : 2, colour);
+      // (Its words go white on the lit fill, to stay readable.)
+      desc.setColor(on ? '#f8fafc' : hexOf(colour));
+      this.tweens.killTweensOf(group);
+      this.tweens.add({ targets: group, scale: on ? THINK_LIT_SCALE : 1, alpha: on || !any ? 1 : THINK_UNLIT_ALPHA, duration: THINK_LIT_MS, ease: 'Back.Out' });
+    };
+    const f: Focusable = { target: bubble, press: () => this.takeThought(i), plain: false, colour, width: 2, show: () => th.tip?.setText(u.tip.toLowerCase()), light };
+    this.focusables.push(f);
+    let armed = false;
+    let focusedAtDown = -1;
+    bubble.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      armed = p.button === 0 && this.time.now - this.menuOpenedAt > MENU_ARM_MS;
+      focusedAtDown = this.focused;
+    });
+    bubble.on('pointerout', () => (armed = false));
+    bubble.on('pointerup', (p: Phaser.Input.Pointer) => {
+      if (!armed) return;
+      armed = false;
+      const at = this.focusables.indexOf(f);
+      // On a phone the first tap lights a choice and shows its words; a tap on the lit one takes it.
+      if (p.wasTouch && focusedAtDown !== at) return this.focus(at);
+      this.takeThought(i);
+    });
+    bubble.on('pointerover', (p: Phaser.Input.Pointer) => {
+      if (!p.wasTouch) this.focus(this.focusables.indexOf(f));
+    });
+    return group;
+  }
+
+  /** A choice taken: the game applies it, it floats into the core, and three new ones come (or, with the bank spent, the cloud sinks). */
+  private takeThought(i: number) {
+    const th = this.thought;
+    const u = th?.choices[i];
+    if (!th || !u || th.sinking) return;
+    sfx.click();
+    th.spec.pick(u);
+    th.done++;
+    const from = th.bubbles[i]?.getBounds();
+    const core = th.spec.core();
+    if (from) {
+      const mote = this.add.circle(from.centerX, from.centerY, from.width / 2, u.trait ? TRAIT_COLOURS[u.trait] : CARD_PLAIN, 0.7).setDepth(205);
+      this.tweens.add({ targets: mote, x: core.x * this.w, y: core.y * this.h, scale: 0.08, alpha: 0.2, duration: 380, ease: 'Cubic.In', onComplete: () => mote.destroy() });
+    }
+    if (th.done >= th.spec.picks) return this.sinkThought();
+    th.choices = th.spec.roll();
+    this.focusAt = null;
+    this.menuOpenedAt = this.time.now;
+    th.forward = true;
+    this.buildMenu();
+  }
+
+  /** The last pick made: the cloud sinks back into the core's head, then the game takes over again. */
+  private sinkThought() {
+    const th = this.thought!;
+    th.sinking = true;
+    if (th.cloud) this.tweens.add({ targets: th.cloud, scale: 0.2, alpha: 0, x: th.spec.core().x * this.w, y: th.at.y + THINK_TRAIL, duration: THINK_SINK_MS, ease: 'Cubic.In' });
+    if (th.trail) this.tweens.add({ targets: th.trail, alpha: 0, duration: THINK_SINK_MS });
+    this.time.delayedCall(THINK_SINK_MS, () => {
+      if (this.thought === th) this.thought = undefined;
+      this.closeMenu();
+      th.spec.done();
+    });
+  }
+
+  /** The cloud's motion while it's up: phase's bobs and its choices drift; rage's trembles, its line shaking. Brace's holds still. */
+  private moveThought() {
+    const th = this.thought;
+    if (!th?.cloud?.active || th.sinking) return;
+    const t = this.time.now;
+    if (th.spec.trait === 'rage') {
+      th.cloud.setPosition(th.at.x + Phaser.Math.FloatBetween(-0.8, 0.8), th.at.y + Phaser.Math.FloatBetween(-0.8, 0.8));
+      th.line?.setAngle(Phaser.Math.FloatBetween(-3, 3));
+    } else if (th.spec.trait === 'calm') {
+      th.cloud.y = th.at.y + Math.sin(t / 650) * 3;
+      th.bubbles.forEach((b, i) => (b.y = (b.getData('y') as number) + Math.sin(t / 820 + i * 2.1) * 2));
+    }
   }
 
   /** A row of cards under a title; picking one closes the screen. */
-  showCards<T extends { name: string; desc: string; tip?: string }>(title: string, cards: T[], onPick: (card: T) => void) {
+  showCards<T extends CardFace>(title: string, cards: T[], onPick: (card: T) => void) {
     this.openMenu(() => this.cardItems(title, cards, onPick));
   }
 
-  private cardItems<T extends { name: string; desc: string; tip?: string }>(title: string, choices: T[], onPick: (card: T) => void) {
+  private cardItems<T extends CardFace>(title: string, choices: T[], onPick: (card: T) => void) {
     const { w, h } = this;
     const items: Phaser.GameObjects.GameObject[] = [this.title(title, h * 0.13)];
     const cardW = Math.min(230, (w - PAD * 2 - 32) / 3);
@@ -510,18 +1084,88 @@ export class UIScene extends Phaser.Scene {
     const top = h * 0.57 - cardH / 2;
     choices.forEach((u, i) => {
       const x = w / 2 + (i - (choices.length - 1) / 2) * (cardW + 16);
-      const card = this.add.rectangle(x, top + cardH / 2, cardW, cardH, 0x1e293b).setStrokeStyle(2, 0x5eead4);
-      const name = this.label(x, top + 14, u.name, { fontSize: '19px', fontStyle: 'bold', color: '#f8fafc' }).setOrigin(0.5, 0);
+      // Each card wears the colour of the tree it grows, like the shop's.
+      const colour = u.trait ? TRAIT_COLOURS[u.trait] : CARD_PLAIN;
+      const card = this.add.rectangle(x, top + cardH / 2, cardW, cardH, 0x1e293b).setStrokeStyle(2, colour);
+      const name = this.label(x, top + 14 + BADGE_ROOM, u.name, { fontSize: '19px', fontStyle: 'bold', color: '#f8fafc' }).setOrigin(0.5, 0);
       // What it does, then what it is in plain words.
       const desc = this
-        .label(x, top + 46, u.desc, { fontSize: '15px', color: '#5eead4', align: 'center', wordWrap: { width: cardW - 24 } })
+        .label(x, top + 46 + BADGE_ROOM, u.desc, { fontSize: '15px', color: hexOf(colour), align: 'center', wordWrap: { width: cardW - 24 } })
         .setOrigin(0.5, 0);
       const tip = this
         .label(x, desc.y + desc.height + 10, u.tip ?? '', { fontSize: '13px', color: '#cbd5e1', align: 'center', wordWrap: { width: cardW - 24 }, lineSpacing: 2 })
         .setOrigin(0.5, 0);
-      this.makeButton(card, () => onPick(u));
-      items.push(card, name, desc, tip);
+      this.makeButton(card, () => onPick(u), false, true);
+      items.push(card, name, desc, tip, ...this.cardBadge(x, top, u.icon, colour));
     });
+    items.push(this.versionLabel());
+    return items;
+  }
+
+  /** A round badge on a card's top edge holding the icon for what the card does, in the card's colour. */
+  private cardBadge(x: number, y: number, icon: CardIcon | undefined, colour: number, alpha = 1): Phaser.GameObjects.GameObject[] {
+    if (!icon) return [];
+    const ring = this.add.circle(x, y, BADGE_R, 0x0f172a).setStrokeStyle(2, colour, alpha);
+    const mark = this.add.image(x, y, `icon-${icon}`).setDisplaySize(BADGE_ICON, BADGE_ICON).setTint(colour).setAlpha(alpha);
+    return [ring, mark];
+  }
+
+  /** The shop between waves: the offers, a reroll, and the way on. Buying or rerolling redraws it in place. */
+  showShop(view: () => ShopView, act: ShopActions) {
+    this.openMenu(() => this.shopItems(view(), act));
+  }
+
+  private shopItems(v: ShopView, act: ShopActions) {
+    const { w, h } = this;
+    const n = Math.max(1, v.offers.length);
+    const cardW = Math.min(210, (w - PAD * 2 - SHOP_GAP * (n - 1)) / n);
+    const cardH = Math.min(250, h - SHOP_CARD_ROOM);
+    const top = Math.max(SHOP_TOP_MIN, (h - cardH) / 2 - 10);
+    const span = n * cardW + (n - 1) * SHOP_GAP;
+    const redraw = () => this.buildMenu();
+    // No title: "shop" isn't a word from the game's world (Max, 2026-11-25). The offers speak for themselves.
+    const items: Phaser.GameObjects.GameObject[] = [];
+    v.offers.forEach((o, i) => {
+      const x = w / 2 + (i - (n - 1) / 2) * (cardW + SHOP_GAP);
+      const y = top + cardH / 2;
+      // Bought: an empty place.
+      if (!o) return items.push(this.add.rectangle(x, y, cardW, cardH, 0x0f172a, 0.5).setStrokeStyle(1, 0x334155));
+      const afford = v.gems >= o.price;
+      // Each card wears the colour of the trait it leans to.
+      const colour = o.trait ? TRAIT_COLOURS[o.trait] : CARD_PLAIN;
+      const hex = hexOf(colour);
+      const wrap = { width: cardW - 20 };
+      const card = this.add.rectangle(x, y, cardW, cardH, 0x1e293b).setStrokeStyle(2, colour, afford ? 1 : 0.35);
+      const name = this.label(x, top + 12 + BADGE_ROOM, o.name, { fontSize: '17px', fontStyle: 'bold', color: '#f8fafc', align: 'center', wordWrap: wrap }).setOrigin(0.5, 0);
+      const desc = this.label(x, name.y + name.height + 8, o.desc, { fontSize: '14px', color: hex, align: 'center', wordWrap: wrap }).setOrigin(0.5, 0);
+      const tip = this.label(x, desc.y + desc.height + 8, o.tip, { fontSize: '12px', color: '#cbd5e1', align: 'center', wordWrap: wrap, lineSpacing: 2 }).setOrigin(0.5, 0);
+      const price = this
+        .label(x, top + cardH - 12, `${o.price} gems`, { fontSize: '16px', fontStyle: 'bold', color: afford ? '#4ade80' : '#64748b' })
+        .setOrigin(0.5, 1);
+      // On a small screen the plain-words line gives way rather than run into the price.
+      tip.setVisible(tip.y + tip.height < price.y - price.height - 6);
+      if (!afford) for (const t of [name, desc, tip]) t.setAlpha(0.5);
+      this.makeButton(card, () => {
+        if (act.buy(i)) sfx.gem();
+        redraw();
+      }, true, true);
+      items.push(card, name, desc, tip, price, ...this.cardBadge(x, top, o.icon, colour, afford ? 1 : 0.4));
+    });
+    // Underneath: what you have, a reroll, and the next wave.
+    const by = top + cardH + 40;
+    const purse = this.label(w / 2 - span / 2, by, `${v.gems} gems`, { fontSize: '20px', fontStyle: 'bold', color: '#4ade80' }).setOrigin(0, 0.5);
+    const gem = this.add.image(purse.x + purse.width + 8 + PURSE_GEM / 2, by, 'gem').setDisplaySize(PURSE_GEM, PURSE_GEM).setTint(v.gemTint);
+    this.spinners.push(gem);
+    items.push(purse, gem);
+    const canReroll = v.gems >= v.reroll;
+    items.push(
+      ...this.menuButton(`reroll · ${v.reroll} gems`, by, () => {
+        if (act.reroll()) sfx.click();
+        redraw();
+      }, { dx: 0.001, quiet: !canReroll, keepOpen: true, height: 44, tip: 'New offers. Costs more each time.' }),
+      ...this.menuButton('next wave', by, () => act.next(), { dx: span / 2 - 90, height: 44, tip: 'The next wave starts.' }),
+      this.versionLabel(this.h - 3),
+    );
     return items;
   }
 
@@ -537,39 +1181,96 @@ export class UIScene extends Phaser.Scene {
       const record = this
         .label(w / 2, h * 0.51, bestText, { fontSize: '15px', color: newBest ? '#fbbf24' : '#94a3b8' })
         .setOrigin(0.5);
+      const y = h * 0.64;
+      // Each button's caption under it (CAPTIONS), wrapped to the button's width.
+      const under = (text: string, dx: number) => this.caption(text, w / 2 + dx, y + MENU_BUTTON_H / 2 + CAPTION_GAP, 180);
       return [
         this.title('Game over', h * 0.28),
         summary,
         record,
+        // The same three words as the pause menu (Max, 2026-11-25). Without a core to go back in as, reorient and retire.
         ...(onAgain
           ? [
-              ...this.menuButton('again', h * 0.64, onAgain, { dx: -PAIR_OFFSET * 2, tip: 'Straight back in as the same core, skipping orientation.' }),
-              ...this.menuButton('reorient', h * 0.64, onStart, { dx: 0.001, quiet: true, tip: 'Through orientation again. You could become something else.' }),
-              ...this.exitButton(h * 0.64, PAIR_OFFSET * 2),
+              ...this.menuButton('resume', y, onAgain, { dx: -PAIR_OFFSET * 2, tip: 'Straight back in as the same core, skipping orientation.' }),
+              under(CAPTIONS.over.resume, -PAIR_OFFSET * 2),
+              ...this.menuButton('reorient', y, onStart, { dx: 0.001, quiet: true, tip: 'Through orientation again. You could become something else.' }),
+              under(CAPTIONS.over.reorient, 0),
+              ...this.exitButton(y, PAIR_OFFSET * 2, 'retire'),
+              under(CAPTIONS.over.retire, PAIR_OFFSET * 2),
             ]
-          : [...this.menuButton('again', h * 0.64, onStart, { dx: -PAIR_OFFSET }), ...this.exitButton(h * 0.64)]),
+          : [
+              ...this.menuButton('reorient', y, onStart, { dx: -PAIR_OFFSET, tip: 'Through orientation again. You could become something else.' }),
+              under(CAPTIONS.over.reorient, -PAIR_OFFSET),
+              ...this.exitButton(y, PAIR_OFFSET, 'retire'),
+              under(CAPTIONS.over.retire, PAIR_OFFSET),
+            ]),
+        // The version, as on every other menu.
+        this.versionLabel(),
       ];
     });
   }
 
   showPause(onResume: () => void, onRestart: () => void) {
+    // The power button, as it showed in play (openMenu hides it), comes up over the menu to be dragged.
+    const power = this.ability.visible;
+    const named = this.abilityCaption.visible;
     this.openMenu(() => {
-      const h = this.h;
+      const { w, h } = this;
+      // Behind it all, over the dimmed game: the stars (drawn each frame in update).
+      this.stars = this.add.graphics();
+      this.starfield.draw(this.stars, w, h, this.starTravel);
+      // Each button's caption under it (CAPTIONS). Where they fit, the buttons keep their places. On a short
+      // screen (a phone) the two rows close up between the title and the heads-up line, shrinking a little if need be.
+      const capResume = this.caption(CAPTIONS.pause.resume, w / 2, 0, 200);
+      const capReorient = this.caption(CAPTIONS.pause.reorient, w / 2 - PAIR_OFFSET, 0, 180);
+      const capRetire = this.caption(CAPTIONS.pause.retire, w / 2 + PAIR_OFFSET, 0, 180);
+      const c1 = capResume.height;
+      const c2 = Math.max(capReorient.height, capRetire.height);
+      const top = h * 0.25 + 24;
+      const bottom = h * 0.8 - 8;
+      let bh = MENU_BUTTON_H;
+      let y1 = h * 0.47;
+      let y2 = h * 0.68;
+      const fits = y1 + bh / 2 + CAPTION_GAP + c1 + CAPTION_ROOM <= y2 - bh / 2 && y2 + bh / 2 + CAPTION_GAP + c2 <= bottom;
+      if (!fits) {
+        const words = 2 * CAPTION_GAP + c1 + c2 + CAPTION_ROOM;
+        bh = Phaser.Math.Clamp((bottom - top - words) / 2, MENU_BUTTON_MIN_H, MENU_BUTTON_H);
+        y1 = top + Math.max(0, (bottom - top - words - 2 * bh) / 2) + bh / 2;
+        y2 = y1 + bh / 2 + CAPTION_GAP + c1 + CAPTION_ROOM + bh / 2;
+      }
+      capResume.setY(y1 + bh / 2 + CAPTION_GAP);
+      capReorient.setY(y2 + bh / 2 + CAPTION_GAP);
+      capRetire.setY(y2 + bh / 2 + CAPTION_GAP);
       return [
+        this.stars,
         this.title('Paused', h * 0.25),
-        ...this.menuButton('Resume', h * 0.47, onResume, { tip: 'Back to it. Esc, P and Space do the same.' }),
-        ...this.menuButton('reorient', h * 0.68, onRestart, { dx: -PAIR_OFFSET, tip: 'Give up this run and start over from orientation.' }),
-        ...this.exitButton(h * 0.68),
+        ...this.menuButton('Resume', y1, onResume, { tip: 'Back to it. Esc, P and Space do the same.', height: bh }),
+        capResume,
+        // Only resume is teal; reorient and retire are the quieter pair, as on the death screen (Max, 2026-11-26).
+        ...this.menuButton('reorient', y2, onRestart, { dx: -PAIR_OFFSET, quiet: true, tip: 'Give up this run and start over from orientation.', height: bh }),
+        capReorient,
+        // Max, 2026-11-25: "it should say resume reorient and retire".
+        ...this.exitButton(y2, PAIR_OFFSET, 'retire', bh),
+        capRetire,
         ...this.resumeCorner(onResume),
-        ...this.buildOrb(),
         ...this.soundButton(),
-        ...this.labelsButton(),
         ...(devOn() ? [...this.devShotgunButton(), ...this.devFlareButton()] : []),
-        this.label(this.w - PAD, this.h - 14, `v${__APP_VERSION__} · ${__APP_COMMIT__}`, { fontSize: '11px', color: '#475569' }).setOrigin(1, 1),
+        this.label(this.w / 2, h * 0.8, HEADS_UP, { fontSize: '11px', color: '#64748b', wordWrap: { width: Math.min(520, this.w - 2 * PAD) }, align: 'center' }).setOrigin(0.5, 0),
+        this.versionLabel(),
         // Developer extra (only with `?dev`): how fast it's running and on what, for chasing down lag.
         ...(devOn() ? [this.label(PAD, this.h - 14, this.speedReadout(), { fontSize: '11px', color: '#475569' }).setOrigin(0, 1)] : []),
       ];
     });
+    this.liftPower(power, named);
+  }
+
+  /**
+   * The version, small in the bottom-right corner of the pause menu, level-ups and the shop (Max,
+   * 2026-11-26: "I want to see the version numbers"). The shop's buttons sit low on a phone, so there
+   * it hugs the bottom edge.
+   */
+  private versionLabel(bottom = this.h - 14) {
+    return this.label(this.w - PAD, bottom, `v${__APP_VERSION__} · ${__APP_COMMIT__}`, { fontSize: '11px', color: '#475569' }).setOrigin(1, 1);
   }
 
   /** Flips mute and saves it. Bound to M, and to the button on the pause menu. */
@@ -578,24 +1279,6 @@ export class UIScene extends Phaser.Scene {
     refreshMusic();
     sfx.click();
     if (this.menu) this.buildMenu();
-  }
-
-  /**
-   * A small glowing orb at the foot of the pause menu, on the live game only: it leads to the
-   * preview build (/next/). With labels on, it says so. The preview has none (Max's call): one
-   * there led back to the live game, dropping players out of fullscreen onto an older build.
-   */
-  private buildOrb() {
-    this.orb = undefined;
-    if (window.location.pathname.includes('/next/')) return [];
-    const x = this.w / 2;
-    const y = this.h - 30;
-    const zone = this.add.rectangle(x, y, 48, 48, 0x000000, 0.001);
-    this.orb = this.add.image(x, y, 'orb').setTint(ORB_TO_NEXT).setDisplaySize(ORB_SIZE, ORB_SIZE);
-    this.makeButton(zone, () => window.location.assign(new URL('next/', window.location.href).href));
-    this.tip(zone, 'The next build: newer, and less tested.');
-    const caption = labelsOn() ? [this.label(x + ORB_SIZE / 2 + 8, y, 'next', { fontSize: '13px', color: '#94a3b8' }).setOrigin(0, 0.5)] : [];
-    return [zone, this.orb, ...caption];
   }
 
   /** Frames per second, the size being drawn, and the graphics device doing it. */
@@ -631,20 +1314,9 @@ export class UIScene extends Phaser.Scene {
     return [btn, label];
   }
 
-  /** Right of the sound button: name plates over the seeds and the power button, on or off. Saved. */
-  private labelsButton() {
-    const x = PAD + 60 + 130;
-    const y = PAD + 14;
-    const btn = this.add.rectangle(x, y, 120, 44, 0x1e293b).setStrokeStyle(2, 0x475569);
-    const label = this.label(x, y, labelsOn() ? 'Labels: on' : 'Labels: off', { fontSize: '16px', color: '#cbd5e1' }).setOrigin(0.5);
-    this.makeButton(btn, () => this.toggleLabels(), true);
-    this.tip(btn, 'With labels on, every seed and enemy shows what it is thinking, and your power is named when you use it.');
-    return [btn, label];
-  }
-
-  /** Developer extra (only with `?dev`): right of the labels button, the auto shotgun on or off. Saved, so every run starts with it. */
+  /** Developer extra (only with `?dev`): right of the background button, the auto shotgun on or off. Saved, so every run starts with it. */
   private devShotgunButton() {
-    const x = PAD + 60 + 260;
+    const x = PAD + 60 + 440;
     const y = PAD + 14;
     const btn = this.add.rectangle(x, y, 120, 44, 0x1e293b).setStrokeStyle(2, 0x475569);
     const label = this.label(x, y, devShotgunOn() ? 'Shotgun: on' : 'Shotgun: off', { fontSize: '16px', color: '#cbd5e1' }).setOrigin(0.5);
@@ -663,7 +1335,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Developer extra (only with `?dev`): right of the shotgun switch, the flare on or off. Saved. */
   private devFlareButton() {
-    const x = PAD + 60 + 390;
+    const x = PAD + 60 + 570;
     const y = PAD + 14;
     const btn = this.add.rectangle(x, y, 120, 44, 0x1e293b).setStrokeStyle(2, 0x475569);
     const label = this.label(x, y, devFlareOn() ? 'Flare: on' : 'Flare: off', { fontSize: '16px', color: '#cbd5e1' }).setOrigin(0.5);
@@ -678,12 +1350,6 @@ export class UIScene extends Phaser.Scene {
       true,
     );
     return [btn, label];
-  }
-
-  toggleLabels() {
-    setLabels(!labelsOn());
-    sfx.click();
-    if (this.menu) this.buildMenu();
   }
 
   /** Dev builds only: a small line at the top showing what the tutorial noticed. */
@@ -707,8 +1373,12 @@ export class UIScene extends Phaser.Scene {
 
   closeMenu() {
     this.hideTip();
+    this.lowerPower();
     this.menu?.destroy();
     this.menu = this.menuBuild = undefined;
+    this.focusables = [];
+    this.focused = -1;
+    this.focusAt = null;
     this.pauseBtn.setVisible(true);
     this.fsBtn?.setDepth(150);
     this.wakeCorner();
@@ -716,16 +1386,28 @@ export class UIScene extends Phaser.Scene {
   }
 
   /** Leaves the game for the site. Sits to the right of another button, styled quieter. */
-  private exitButton(y: number, dx = PAIR_OFFSET) {
-    return this.menuButton('Exit to site', y, () => window.location.assign(SITE_URL), { dx, quiet: true, tip: 'Leave the game for the games page.' });
+  private exitButton(y: number, dx = PAIR_OFFSET, text = 'Exit to site', height?: number) {
+    return this.menuButton(text, y, () => window.location.assign(SITE_URL), { dx, quiet: true, tip: 'Leave the game for the games page.', height });
   }
 
-  private menuButton(text: string, y: number, action: () => void, opts: { dx?: number; quiet?: boolean; tip?: string } = {}) {
+  /** A small caption under a button, centred and wrapped to the button's width (see CAPTIONS). */
+  private caption(text: string, x: number, top: number, width: number) {
+    return this
+      .label(x, top, text, { fontSize: `${CAPTION_SIZE}px`, color: '#94a3b8', align: 'center', wordWrap: { width: width - 12 }, lineSpacing: 1 })
+      .setOrigin(0.5, 0);
+  }
+
+  private menuButton(
+    text: string,
+    y: number,
+    action: () => void,
+    opts: { dx?: number; quiet?: boolean; tip?: string; keepOpen?: boolean; height?: number } = {},
+  ) {
     const x = this.w / 2 + (opts.dx ?? 0);
     const width = opts.dx ? 180 : 200;
-    const btn = this.add.rectangle(x, y, width, 56, 0x1e293b).setStrokeStyle(2, opts.quiet ? 0x475569 : 0x5eead4);
+    const btn = this.add.rectangle(x, y, width, opts.height ?? MENU_BUTTON_H, 0x1e293b).setStrokeStyle(2, opts.quiet ? 0x475569 : 0x5eead4);
     const label = this.label(x, y, text, { fontSize: '20px', color: opts.quiet ? '#cbd5e1' : '#f8fafc' }).setOrigin(0.5);
-    this.makeButton(btn, action);
+    this.makeButton(btn, action, opts.keepOpen);
     if (opts.tip) this.tip(btn, opts.tip);
     return [btn, label];
   }
@@ -776,7 +1458,9 @@ export class UIScene extends Phaser.Scene {
       .setOrigin(0.5);
   }
 
-  private openMenu(build: () => Phaser.GameObjects.GameObject[]) {
+  private openMenu(build: () => Phaser.GameObjects.GameObject[], dim: MenuDim = MENU_DIM) {
+    this.menuDim = dim;
+    this.lowerPower();
     this.dismissHint();
     this.sticks?.reset();
     if (this.sticks) this.sticks.enabled = false;
@@ -791,20 +1475,86 @@ export class UIScene extends Phaser.Scene {
     this.abilityCaption.setVisible(false);
     this.menuBuild = build;
     this.menuOpenedAt = this.time.now;
+    this.focusAt = null;
     this.buildMenu();
+  }
+
+  /** The open menu's buttons, which has the focus, and where it was (so a rebuilt menu keeps it). */
+  private focusables: Focusable[] = [];
+  private focused = -1;
+  private focusAt: { x: number; y: number } | null = null;
+
+  /** Gives a button the focus: teal (or, for a card, a thicker edge in its colour); every other at rest. */
+  private focus(i: number) {
+    this.focused = i;
+    this.focusables.forEach((f, j) => {
+      const on = j === i;
+      if (f.light) f.light(on, i >= 0);
+      else if (f.plain) f.target.setStrokeStyle(f.width, on ? FOCUS_TEAL : REST_GREY);
+      else f.target.setStrokeStyle(on ? f.width + 2 : f.width, f.colour);
+    });
+    const f = this.focusables[i];
+    if (f) this.focusAt = { x: f.target.getBounds().centerX, y: f.target.getBounds().centerY };
+    f?.show?.();
+  }
+
+  /** Moves the focus to the nearest button in a direction (dx, dy), favouring ones straight that way. */
+  private moveFocus(dx: number, dy: number) {
+    const from = this.focusables[this.focused]?.target.getBounds();
+    if (!from) return this.focus(0);
+    let best = -1;
+    let bestScore = Infinity;
+    this.focusables.forEach((f, i) => {
+      if (i === this.focused) return;
+      const b = f.target.getBounds();
+      const vx = b.centerX - from.centerX;
+      const vy = b.centerY - from.centerY;
+      const along = vx * dx + vy * dy;
+      if (along <= 1) return;
+      const score = along + 2 * Math.abs(vx * dy - vy * dx);
+      if (score < bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    });
+    if (best >= 0) this.focus(best);
+  }
+
+  /** WASD and the arrows move the focus in the open menu; Enter presses the focused button. */
+  private menuKey(ev: KeyboardEvent) {
+    if (!this.menu || !this.focusables.length) return;
+    const dir = MENU_KEYS[ev.code];
+    if (dir) return this.moveFocus(dir[0], dir[1]);
+    if ((ev.code === 'Enter' || ev.code === 'NumpadEnter') && this.time.now - this.menuOpenedAt > MENU_ARM_MS) this.focusables[this.focused]?.press();
   }
 
   private buildMenu() {
     if (!this.menuBuild) return;
     this.hideTip();
     this.menu?.destroy();
-    const dim = this.add.rectangle(0, 0, this.w, this.h, 0x020617, 0.75).setOrigin(0);
+    const dim = this.add.rectangle(0, 0, this.w, this.h, this.menuDim.colour, this.menuDim.alpha).setOrigin(0);
+    this.focusables = [];
     this.menu = this.add.container(0, 0, [dim, ...this.menuBuild()]).setDepth(200);
+    // The focus: where it was before a rebuild; on a fresh menu, the first card, else the first teal button. A phone's
+    // think starts with nothing lit, so every choice takes two taps (the first lights it).
+    const at = this.focusAt;
+    const kept = at ? this.focusables.findIndex((f) => Math.hypot(f.target.getBounds().centerX - at.x, f.target.getBounds().centerY - at.y) < 2) : -1;
+    const card = this.focusables.findIndex((f) => !f.plain);
+    const teal = this.focusables.findIndex((f) => f.colour === FOCUS_TEAL);
+    const unlit = this.sys.game.device.input.touch && this.focusables.some((f) => f.light);
+    this.focus(kept >= 0 ? kept : unlit ? -1 : card >= 0 ? card : Math.max(0, teal));
   }
 
   /** Fires only when a press both starts and ends on the button, after the arm delay. */
-  private makeButton(target: Phaser.GameObjects.Rectangle, action: () => void, keepOpen = false) {
+  private makeButton(target: Phaser.GameObjects.Shape, action: () => void, keepOpen = false, card = false) {
     let armed = false;
+    // A keepOpen action rebuilds the menu itself.
+    const press = () => {
+      if (keepOpen) return action();
+      sfx.click();
+      this.closeMenu();
+      action();
+    };
     target.setInteractive({ useHandCursor: true });
     target.on('pointerdown', (p: Phaser.Input.Pointer) => {
       // Left button or touch only.
@@ -812,13 +1562,14 @@ export class UIScene extends Phaser.Scene {
     });
     target.on('pointerout', () => (armed = false));
     target.on('pointerup', () => {
-      if (!armed) return;
-      // A keepOpen action rebuilds the menu itself.
-      if (keepOpen) return action();
-      sfx.click();
-      this.closeMenu();
-      action();
+      if (armed) press();
     });
+    // In a menu, a button with an edge can take the focus (invisible hit areas can't show it).
+    if (!this.menuBuild || !target.isStroked) return;
+    const colour = target.strokeColor;
+    const f: Focusable = { target, press, plain: !card, colour, width: target.lineWidth };
+    this.focusables.push(f);
+    target.on('pointerover', () => this.focus(this.focusables.indexOf(f)));
   }
 
   /** Four corner brackets: pointing out to go fullscreen, pointing in to leave it. */

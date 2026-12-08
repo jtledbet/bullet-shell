@@ -15,11 +15,33 @@ interface Save {
   muted: boolean;
   /** Name plates over the tutorial seeds. */
   labels: boolean;
+  /** Stars behind the run instead of the grid (Max, 2026-11-25). */
+  stars: boolean;
+  /** Whether this device has seen the first, full bullet time (Max, 2026-11-26). */
+  bulletSeen: boolean;
+  /** Whether this device has seen the heads-up about flashes (Max, 2026-11-26). */
+  warned: boolean;
   best: BestRun | null;
   /** Developer extras on this device (turned on with `?dev` in the URL), and the auto shotgun among them. */
   dev: boolean;
   devShotgun: boolean;
   devFlare: boolean;
+  /**
+   * Where the power button was dragged to on the pause menu (Max, 2026-11-27), or null for its usual place:
+   * shares (0..1) across and down of the room it can move in, inside the screen's margin.
+   */
+  power: PowerSpot | null;
+}
+
+export interface PowerSpot {
+  x: number;
+  y: number;
+}
+
+function validSpot(p: unknown): PowerSpot | null {
+  const s = p as Partial<PowerSpot> | null;
+  const ok = s && [s.x, s.y].every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1);
+  return ok ? { x: s.x!, y: s.y! } : null;
 }
 
 function validBest(b: unknown): BestRun | null {
@@ -34,13 +56,18 @@ function read(): Save {
     return {
       muted: parsed?.muted === true,
       labels: parsed?.labels === true,
+      // The background option is gone (Max, 2026-11-27: grid for now), so runs start on the grid whatever was saved. setStars stays for the test scripts.
+      stars: false,
+      bulletSeen: parsed?.bulletSeen === true,
+      warned: parsed?.warned === true,
       best: validBest(parsed?.best),
       dev: parsed?.dev === true,
       devShotgun: parsed?.devShotgun === true,
       devFlare: parsed?.devFlare === true,
+      power: validSpot(parsed?.power),
     };
   } catch {
-    return { muted: false, labels: false, best: null, dev: false, devShotgun: false, devFlare: false };
+    return { muted: false, labels: false, stars: false, bulletSeen: false, warned: false, best: null, dev: false, devShotgun: false, devFlare: false, power: null };
   }
 }
 
@@ -65,6 +92,27 @@ export const labelsOn = () => save.labels;
 
 export function setLabels(on: boolean) {
   save.labels = on;
+  write();
+}
+
+export const starsOn = () => save.stars;
+
+export const bulletSeen = () => save.bulletSeen;
+
+export function setBulletSeen(seen: boolean) {
+  save.bulletSeen = seen;
+  write();
+}
+
+export const warned = () => save.warned;
+
+export function setWarned(seen: boolean) {
+  save.warned = seen;
+  write();
+}
+
+export function setStars(on: boolean) {
+  save.stars = on;
   write();
 }
 
@@ -95,6 +143,13 @@ export const devFlareOn = () => devVisit && save.devFlare;
 
 export function setDevFlare(on: boolean) {
   save.devFlare = on;
+  write();
+}
+
+export const powerSpot = () => save.power;
+
+export function setPowerSpot(spot: PowerSpot) {
+  save.power = validSpot(spot);
   write();
 }
 

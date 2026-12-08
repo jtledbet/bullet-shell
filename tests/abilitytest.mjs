@@ -44,6 +44,8 @@ const allLower = (arr) => arr.every((t) => t === t.toLowerCase());
 const infos = [];
 const TOUCH = !!process.env.TOUCH;
 await send('Runtime.enable'); await send('Page.enable');
+// The heads-up about flashes (once per device) holds the game until it's clicked: count it as seen, as cdp.mjs does.
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { const k = 'bullet-shell:save:v1'; const s = JSON.parse(localStorage.getItem(k) || '{}') || {}; s.warned = true; localStorage.setItem(k, JSON.stringify(s)); } catch {}` });
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: TOUCH, screenOrientation: { type: 'landscapePrimary', angle: 90 } });
 await send('Emulation.setTouchEmulationEnabled', { enabled: TOUCH, maxTouchPoints: 5 });
 await send('Page.navigate', { url: URL }); await sleep(4000);
@@ -52,7 +54,8 @@ const ab = () => evaluate(`(() => { const u = ${U}, a = u.ability, r = game.canv
   return { vis: a.visible, x: r.left + a.x * k, y: r.top + a.y * k, cd: ${G}.abilityCooldown, card: !!u.powerCard, frozen: ${G}.frozen }; })()`);
 let a = await ab();
 check('tutorial: no button', !a.vis, a);
-await evaluate(`(() => { const s = ${G}; s.endTutorial(); s.enemies.getChildren().forEach(e => e.disableBody(true, true)); })()`);
+// Kills give experience: no level-up card mid-check (an instance property outlives restarts).
+await evaluate(`(() => { const s = ${G}; s.endTutorial(); s.xpToNext = () => 1e9; s.enemies.getChildren().forEach(e => e.disableBody(true, true)); })()`);
 await sleep(300);
 a = await ab();
 check('fight, no traits: no button', !a.vis, a);
@@ -87,7 +90,8 @@ check('pressing the button did not start the aim stick', (await evaluate(`${U}.s
 await sleep(1500);
 await shot('ability-charging.png');
 await evaluate(`${G}.pauseGame()`); await sleep(200);
-check('hidden while paused', !(await ab()).vis, null);
+// Since v0.36.6-shop it stays up over the pause menu, where it can be dragged (Max, 2026-11-27; dragtest).
+check('shown over the pause menu', (await ab()).vis && (await evaluate(`${U}.ability.depth > ${U}.menu.depth`)), null);
 await evaluate(`${G}.resumeGame()`); await sleep(6000);
 a = await ab();
 check('recharged and back', a.vis && a.cd === 0, a);
