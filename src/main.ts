@@ -44,8 +44,13 @@ function fit() {
   const w = Math.round(parent.clientWidth * ratio);
   const h = Math.round(parent.clientHeight * ratio);
   if (w === 0 || h === 0) return;
-  if (Math.abs(game.scale.zoom - 1 / ratio) > 1e-6) game.scale.setZoom(1 / ratio);
-  if (w !== game.scale.width || h !== game.scale.height) game.scale.resize(w, h);
+  const sized = w === game.scale.width && h === game.scale.height;
+  if (sized && Math.abs(game.scale.zoom - 1 / ratio) <= 1e-6) return;
+  // Size first, then zoom: setZoom always sets the canvas's CSS size (size x zoom), but resize leaves it
+  // alone when the zoom is 1. A canvas resized at a ratio of exactly 1 kept its old CSS size and showed
+  // only its top-left corner, enlarged (DuckDuckGo, 2026-12-08; see tests/fittest.mjs).
+  if (!sized) game.scale.resize(w, h);
+  game.scale.setZoom(1 / ratio);
 }
 game.events.on(Phaser.Core.Events.POST_STEP, fit);
 
