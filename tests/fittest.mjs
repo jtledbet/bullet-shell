@@ -1,7 +1,9 @@
 // The canvas fills its box whatever the pixel ratio does (Max, DuckDuckGo on Windows, 2026-12-08: the
-// game "cut into the top left quadrant", enlarged and blurry). Phaser leaves the canvas's CSS size alone
-// when its zoom is 1, so a canvas resized at a ratio of exactly 1 kept its old CSS size and showed only
-// its top-left corner. That ratio comes up when the screen's ratio drops to 1 (a move to a 100% screen,
+// game "cut into the top left quadrant", enlarged and blurry; then, going fullscreen, the whole game stayed
+// in a box in the top-left corner). Phaser leaves the canvas's CSS size alone when its zoom is 1, so a
+// canvas resized at a ratio of exactly 1 kept its old CSS size: bigger than its box, it showed only its
+// top-left part; smaller, the whole game sat squeezed in a corner. That ratio comes up when the screen's
+// ratio drops to 1 (a move to a 100% screen,
 // browser zoom, a browser reporting another ratio for a moment), when the speed watch lowers a 125%
 // screen one step (1.25 x 0.8), or when it raises a 100% screen back to full.
 import { open } from './cdp.mjs';
@@ -46,7 +48,16 @@ await quality('lower');
 await fits('at 100%, lowered a step (0.8): the canvas fills its box');
 await quality('raise');
 await fits('at 100%, raised back to full (1): the canvas fills its box');
+await screen(1600, 900, 1);
+if (!(await fits('then the box grows at 100% (as entering fullscreen): the canvas fills it, not left in its old corner'))) await shot('fullscreen.png');
+await screen(W, H, 1);
+await fits('and shrinks again (as leaving it): the canvas follows');
 await screen(W, H, 2);
 await fits('back at 200%: the canvas fills its box, drawn at 2');
+// The size is read every frame, not from resize events: a box that changes with none (a browser that sends
+// it late, or not at all) is still followed.
+await evaluate(`(() => { let n = 0; window.addEventListener('resize', () => n++); window.__resizes = () => n; Object.assign(document.getElementById('game').style, { right: 'auto', bottom: 'auto', width: '700px', height: '450px' }); return true; })()`);
+const quiet = await evaluate(`window.__resizes()`);
+await fits(`the box changes with no resize event (${quiet} sent): the canvas follows it`);
 await shot('end.png');
 t.done();

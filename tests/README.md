@@ -45,7 +45,7 @@ hold the game mid-check. `abilitytest` and `tiptest` clear that to check the car
 | `cornertest` | The pause and fullscreen buttons fading back |
 | `orbtest` | No build orb in the pause menu, live or /next/ |
 | `qualitytest` | The speed watch: slow frames lower the render size, quick ones raise it back, words redrawn sharp |
-| `fittest` | The canvas fills its box when the pixel ratio lands on exactly 1 (Max's DuckDuckGo view cut into its top-left corner, enlarged): the screen dropping from 200% to 100% mid-run, the box shrinking at 100%, the speed watch lowering a 125% screen a step and raising a 100% one back to full; the canvas's pixels, the UI camera's zoom and the pointer's scale match the ratio |
+| `fittest` | The canvas fills its box when the pixel ratio lands on exactly 1 (Max's DuckDuckGo view cut into its top-left corner, enlarged): (then, going fullscreen, the whole game left in a box in the corner): the screen dropping from 200% to 100% mid-run, the box shrinking and growing at 100% (as leaving and entering fullscreen), the speed watch lowering a 125% screen a step and raising a 100% one back to full; the canvas's pixels, the UI camera's zoom and the pointer's scale match the ratio; and a box that changes with no resize event is followed too |
 | `fstest` | Fullscreen: the button and F ask for it; clicking it or pause fires nothing |
 | `rotatetest` | The "turn your phone" screen |
 | `devtest` | The developer switches, speed readout and event log, and that `?dev` lasts only for that visit |
