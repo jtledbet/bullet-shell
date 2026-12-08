@@ -22,4 +22,12 @@ await evaluate(`(() => { const s = ${G}, e = window.__e; e.setPosition(s.player.
 await sleep(1500);
 const end = await evaluate(`(() => { const e = window.__e; return { active: e.active, charmed: e.getData('charmed'), scale: +(e.scaleX / window.__full).toFixed(2) }; })()`);
 check('it is taken in (or, if it ever comes back, at full size)', !end.active || (!end.charmed && end.scale > 0.95), end);
+
+// Phasing again while a charmed one is out past the charm's reach: it's itself again, so it looks it, not blue
+// and safe while it comes for you (review of the live build, 2026-12-08).
+const far = await evaluate(`(() => { const s = ${G}; s.enemies.getChildren().forEach(o => o.disableBody(true, true)); s.spawnEnemy(); const e = s.enemies.getChildren().find(o => o.active);
+  e.setPosition(s.player.x + 40, s.player.y); s.loseEnemies(); const blue = e.texture.key;
+  e.setPosition(s.player.x + s.charmRadius() + 150, s.player.y); s.loseEnemies();
+  return { blue, key: e.texture.key, charmed: e.getData('charmed') }; })()`);
+check('phasing again with a charmed one out of reach: no longer charmed, and no longer blue', far.blue === 'enemy-charmed' && far.key === 'enemy' && !far.charmed, far);
 t.done();

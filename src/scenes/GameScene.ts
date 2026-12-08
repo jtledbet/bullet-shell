@@ -1831,6 +1831,9 @@ export class GameScene extends Phaser.Scene {
         e.setTexture('enemy-charmed').clearTint();
         this.think(e, THOUGHTS.baffled, { critical: true });
       } else {
+        // One still charmed from before is itself again: no longer safe, so no longer blue (it used to stay
+        // blue while it hurt you).
+        if (e.getData('charmed')) this.uncharm(e);
         e.setData({ lost: this.phaseSeconds() + Phaser.Math.FloatBetween(1, 2.2), charmed: false });
         this.physics.velocityFromRotation(Math.random() * Math.PI * 2, (e.getData('speed') as number) * 0.4, (e.body as Phaser.Physics.Arcade.Body).velocity);
       }
