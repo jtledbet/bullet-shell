@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "bullet-shell-scores",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-29",
+  "routes": [
+    {
+      "pattern": "scores.ledsec.dev",
+      "custom_domain": true
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bullet-shell-scores",
+      // Set when the database is first made on Cloudflare (npx wrangler d1 create bullet-shell-scores).
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "observability": {
+    "enabled": false
+  }
+}

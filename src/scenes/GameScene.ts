@@ -968,7 +968,8 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-ESC', this.togglePause, this);
     kb.on('keydown-P', this.togglePause, this);
     kb.on('keydown-SPACE', this.togglePause, this);
-    kb.on('keydown-M', () => this.ui.toggleSound());
+    // Not while initials are being typed on the score board: M is a letter there.
+    kb.on('keydown-M', () => !this.ui.typing && this.ui.toggleSound());
     kb.on(`keydown-${POWER.key}`, () => this.useAbility());
     // Esc leaves fullscreen without the page ever seeing the key, so pause when fullscreen ends.
     const onFullscreen = () => {
@@ -3209,7 +3210,12 @@ export class GameScene extends Phaser.Scene {
     sfx.gameOver();
     const newBest = recordRun({ time: this.elapsed, level: this.level, kills: this.kills });
     const outcome = this.outcome;
-    this.ui.showGameOver(this.hudState(), newBest, outcome ? () => this.scene.restart({ resume: outcome }) : null, () => this.scene.restart({}));
+    const hud = this.hudState();
+    // First the online board (Max, 2026-12-08: "the game isn't at MVP until there is a high score board"), then the death screen.
+    this.ui.highScores(
+      { class: this.strongestTrait() ?? 'none', time: this.elapsed, level: this.level, kills: this.kills, mode: hud.hell ? 'hell' : 'heaven', version: __APP_VERSION__ },
+      () => this.ui.showGameOver(hud, newBest, outcome ? () => this.scene.restart({ resume: outcome }) : null, () => this.scene.restart({})),
+    );
   }
 }
 

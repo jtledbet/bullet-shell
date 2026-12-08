@@ -1,7 +1,7 @@
 {
   "name": "bullet-shell",
   "private": true,
-  "version": "0.36.9-shop",
+  "version": "0.37.0-shop",
   "type": "module",
   "scripts": {
     "dev": "vite --host",

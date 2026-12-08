@@ -31,6 +31,8 @@ interface Save {
    * shares (0..1) across and down of the room it can move in, inside the screen's margin.
    */
   power: PowerSpot | null;
+  /** The initials last put on the online board from here, ready for next time. */
+  initials: string | null;
 }
 
 export interface PowerSpot {
@@ -65,9 +67,10 @@ function read(): Save {
       devShotgun: parsed?.devShotgun === true,
       devFlare: parsed?.devFlare === true,
       power: validSpot(parsed?.power),
+      initials: typeof parsed?.initials === 'string' && /^[A-Z]{3}$/.test(parsed.initials) ? parsed.initials : null,
     };
   } catch {
-    return { muted: false, labels: false, stars: false, bulletSeen: false, warned: false, best: null, dev: false, devShotgun: false, devFlare: false, power: null };
+    return { muted: false, labels: false, stars: false, bulletSeen: false, warned: false, best: null, dev: false, devShotgun: false, devFlare: false, power: null, initials: null };
   }
 }
 
@@ -161,4 +164,11 @@ export function recordRun(run: BestRun) {
   save.best = run;
   write();
   return true;
+}
+
+export const lastInitials = () => save.initials;
+
+export function setInitials(initials: string) {
+  save.initials = initials;
+  write();
 }

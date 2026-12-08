@@ -6,7 +6,10 @@ import { pixelRatio } from '../display';
 import { canFullscreen, toggleFullscreen } from '../fullscreen';
 import { devLog } from '../devlog';
 import { refreshMusic } from '../music';
-import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, powerSpot, setDevFlare, setDevShotgun, setMuted, setPowerSpot, type PowerSpot } from '../storage';
+import { bestRun, devFlareOn, devOn, devShotgunOn, isMuted, labelsOn, lastInitials, powerSpot, setDevFlare, setDevShotgun, setInitials, setMuted, setPowerSpot, type PowerSpot } from '../storage';
+import { drawPixelText, GLYPH_H, pixelWidth } from '../pixelfont';
+import { BOARD_SIZE, BOARD_TABS, initialsAllowed, makesBoard, type BoardTab, type NewScore, type Score, type ScoreClass } from '../scoreRules';
+import { fetchBoard, postScore, scoresUrl } from '../scores';
 import { CORE_WHITE, POWER_NAMES, POWER_TIPS, TRAIT_COLOURS, type Trait } from '../traits';
 import type { HudState, MapState, ShopActions, ShopView } from './GameScene';
 import type { CardIcon, Upgrade } from '../upgrades';
@@ -144,6 +147,45 @@ const CAPTIONS = {
     retire: 'end this run and leave for the games page.',
   },
 } as const;
+
+/** The online board's ranks and inks, in its own pixel lettering (Max, 2026-12-08: "make it old school aesthetic"). */
+const ORDINALS = ['1ST', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH', '8TH', '9TH', '10TH'];
+const BOARD_GOLD = '#fbbf24';
+const BOARD_WHITE = '#f8fafc';
+const BOARD_DIM = '#64748b';
+const BOARD_RED = '#f87171';
+const BOARD_TEAL = '#5eead4';
+/** Behind the board: near black, like an arcade screen (the dimmed core doesn't show through). */
+const BOARD_BACKDROP: MenuDim = { colour: 0x020617, alpha: 0.94 };
+/** A class on the board goes by its power's name, in its colour (Max: "display class by the score"); a run that never leaned, by a dash. */
+const className = (c: ScoreClass) => (c === 'none' ? '-' : POWER_NAMES[c].toUpperCase());
+const classColour = (c: ScoreClass) => (c === 'none' ? BOARD_WHITE : `#${TRAIT_COLOURS[c].toString(16).padStart(6, '0')}`);
+/** Where a time places on a board: one more than the scores that beat or equal it. */
+const placing = (time: number, board: readonly Score[]) => board.filter((s) => s.time >= time).length + 1;
+
+/** A run on its way to the board: everything but the initials. */
+export type BoardRun = Omit<NewScore, 'initials'>;
+interface BoardState {
+  run: BoardRun;
+  /** On to the death screen. */
+  then: () => void;
+  /** Asking the board, typing initials, or showing the board. */
+  stage: 'asking' | 'initials' | 'board';
+  tab: BoardTab;
+  /** Each tab's top 10 once asked for: loading, or null if it couldn't be reached. */
+  rows: Partial<Record<BoardTab, Score[] | null | 'loading'>>;
+  /** Your run's row in each tab it made. */
+  marks: Partial<Record<BoardTab, number>>;
+  letters: string[];
+  /** Which letter is being set. */
+  at: number;
+  /** Where the run places: "#3", or "#2 PHASE" if only in its class. */
+  place: string;
+  /** A line in red: initials that won't do, or a score that didn't save. */
+  note: string;
+  /** When the screen last changed (keys and taps wait a moment after). */
+  since: number;
+}
 /** A caption's size, its gap under its button, and the room kept between it and the next button down. */
 const CAPTION_SIZE = 12;
 const CAPTION_GAP = 4;
@@ -1372,6 +1414,8 @@ export class UIScene extends Phaser.Scene {
   }
 
   closeMenu() {
+    this.keyHook = null;
+    this.board = null;
     this.hideTip();
     this.lowerPower();
     this.menu?.destroy();
@@ -1458,7 +1502,271 @@ export class UIScene extends Phaser.Scene {
       .setOrigin(0.5);
   }
 
+  /** The online board while it's up (Max, 2026-12-08), and the key handler the menu's own keys give way to. */
+  private board: BoardState | null = null;
+  private keyHook: ((ev: KeyboardEvent) => boolean) | null = null;
+
+  /** While initials are being typed: the game's own letter keys (M for sound) keep out of the way. */
+  get typing() {
+    return this.board?.stage === 'initials';
+  }
+
+  /**
+   * After a death, the online board: your initials first if the run made it (the top 10, overall or in its
+   * class), then the board, then `then` (the death screen). With no board to reach, straight to `then`.
+   */
+  async highScores(run: BoardRun, then: () => void) {
+    if (!scoresUrl()) return then();
+    const b: BoardState = { run, then, stage: 'asking', tab: 'all', rows: {}, marks: {}, letters: (lastInitials() ?? 'AAA').split(''), at: 0, place: '', note: '', since: 0 };
+    this.board = b;
+    this.openMenu(() => this.boardBuild(), BOARD_BACKDROP);
+    const [all, mine] = await Promise.all([fetchBoard('all'), run.class === 'none' ? Promise.resolve(null) : fetchBoard(run.class)]);
+    if (this.board !== b) return;
+    if (!all) return this.leaveBoard();
+    b.rows.all = all;
+    if (run.class !== 'none') b.rows[run.class] = mine;
+    const made = makesBoard(run.time, all);
+    const madeClass = run.class !== 'none' && !!mine && makesBoard(run.time, mine);
+    if (made || madeClass) {
+      b.stage = 'initials';
+      b.place = made ? `#${placing(run.time, all)}` : `#${placing(run.time, mine!)} ${className(run.class)}`;
+    } else b.stage = 'board';
+    b.since = this.time.now;
+    this.keyHook = (ev) => this.boardKey(ev);
+    this.buildMenu();
+  }
+
+  /** On to the death screen. */
+  private leaveBoard() {
+    const b = this.board;
+    this.board = null;
+    this.keyHook = null;
+    b?.then();
+  }
+
+  /** Whether the board has been up long enough to take a key or tap (so a held key doesn't skip it). */
+  private boardArmed() {
+    return !!this.board && this.time.now - this.board.since > MENU_ARM_MS;
+  }
+
+  private stepLetter(i: number, by: number) {
+    const b = this.board;
+    if (b?.stage !== 'initials') return;
+    b.letters[i] = String.fromCharCode(((b.letters[i].charCodeAt(0) - 65 + by + 26) % 26) + 65);
+    b.at = i;
+    b.note = '';
+    sfx.click();
+    this.buildMenu();
+  }
+
+  private async submitInitials() {
+    const b = this.board;
+    if (b?.stage !== 'initials') return;
+    const initials = b.letters.join('');
+    if (!initialsAllowed(initials)) {
+      b.note = 'TRY OTHER LETTERS';
+      return this.buildMenu();
+    }
+    sfx.click();
+    setInitials(initials);
+    b.stage = 'board';
+    b.since = this.time.now;
+    b.rows = { [b.tab]: 'loading' };
+    this.buildMenu();
+    const placed = await postScore({ ...b.run, initials });
+    const tabs: BoardTab[] = b.run.class === 'none' ? ['all'] : ['all', b.run.class];
+    const got = await Promise.all(tabs.map((t) => fetchBoard(t)));
+    if (this.board !== b) return;
+    tabs.forEach((t, i) => (b.rows[t] = got[i]));
+    if (placed) {
+      if (placed.rank <= BOARD_SIZE) b.marks.all = placed.rank - 1;
+      if (b.run.class !== 'none' && placed.classRank <= BOARD_SIZE) b.marks[b.run.class] = placed.classRank - 1;
+      b.tab = placed.rank <= BOARD_SIZE || b.run.class === 'none' ? 'all' : b.run.class;
+    } else b.note = "COULDN'T SAVE IT";
+    this.buildMenu();
+  }
+
+  private async showTab(tab: BoardTab) {
+    const b = this.board;
+    if (b?.stage !== 'board' || b.tab === tab) return;
+    b.tab = tab;
+    sfx.click();
+    if (b.rows[tab] === undefined) {
+      b.rows[tab] = 'loading';
+      this.buildMenu();
+      const rows = await fetchBoard(tab);
+      if (this.board !== b) return;
+      b.rows[tab] = rows;
+    }
+    this.buildMenu();
+  }
+
+  /** Keys on the board. Typing: letters, the arrows, Backspace, Enter. The board: left and right for the tabs, Enter to go on. */
+  private boardKey(ev: KeyboardEvent) {
+    const b = this.board;
+    if (!b) return false;
+    if (b.stage === 'initials') {
+      if (/^Key[A-Z]$/.test(ev.code)) {
+        b.letters[b.at] = ev.code.slice(3);
+        b.at = Math.min(2, b.at + 1);
+        b.note = '';
+        sfx.click();
+        this.buildMenu();
+      } else if (ev.code === 'ArrowUp') this.stepLetter(b.at, 1);
+      else if (ev.code === 'ArrowDown') this.stepLetter(b.at, -1);
+      else if (ev.code === 'ArrowLeft' || ev.code === 'Backspace') {
+        b.at = Math.max(0, b.at - 1);
+        this.buildMenu();
+      } else if (ev.code === 'ArrowRight') {
+        b.at = Math.min(2, b.at + 1);
+        this.buildMenu();
+      } else if ((ev.code === 'Enter' || ev.code === 'NumpadEnter') && this.boardArmed()) this.submitInitials();
+    } else if (b.stage === 'board') {
+      const i = BOARD_TABS.indexOf(b.tab);
+      if (ev.code === 'ArrowLeft' || ev.code === 'KeyA') this.showTab(BOARD_TABS[(i + BOARD_TABS.length - 1) % BOARD_TABS.length]);
+      else if (ev.code === 'ArrowRight' || ev.code === 'KeyD') this.showTab(BOARD_TABS[(i + 1) % BOARD_TABS.length]);
+      else if (['Enter', 'NumpadEnter', 'Space', 'Escape'].includes(ev.code) && this.boardArmed()) this.leaveBoard();
+    }
+    return true;
+  }
+
+  /** The board's scale: 1 on a phone held sideways (390 high), more on a taller screen. */
+  private get boardScale() {
+    return Math.max(1, Math.min(2, Math.floor((this.h / 390) * 4) / 4));
+  }
+
+  /** A height laid out for a 390-high screen, placed on this one. */
+  private by(y: number) {
+    return (y / 390) * this.h;
+  }
+
+  /**
+   * A line of the board's pixel font (pixelfont.ts) with its top at y, drawn at the screen's own resolution
+   * with hard edges: each font pixel `px` points wide. `originX` 0.5 centres it on x, 0 starts it there, 1 ends it there.
+   */
+  private pixel(x: number, y: number, text: string, px: number, colour: string, originX = 0.5) {
+    const r = this.cameras.main.zoom;
+    const d = Math.max(1, Math.round(px * r));
+    const key = `pixel:${d}:${colour}:${text}`;
+    if (!this.textures.exists(key)) {
+      const t = this.textures.createCanvas(key, Math.max(1, pixelWidth(text, d)), GLYPH_H * d);
+      if (t) {
+        drawPixelText(t.getContext(), text, 0, 0, d, colour);
+        t.refresh();
+        t.setFilter(Phaser.Textures.FilterMode.NEAREST);
+      }
+    }
+    const img = this.add.image(0, Math.round(y * r) / r, key).setScale(1 / r).setOrigin(originX, 0);
+    return img.setX(Math.round((x - img.displayWidth * originX) * r) / r + img.displayWidth * originX);
+  }
+
+  /** An invisible place to tap (or click): `action` runs when a press starts and ends on it. */
+  private hitArea(x: number, y: number, w: number, h: number, action: () => void) {
+    const zone = this.add.rectangle(x, y, w, h, 0x000000, 0.001);
+    this.makeButton(zone, action, true);
+    return zone;
+  }
+
+  private boardBuild(): Phaser.GameObjects.GameObject[] {
+    const b = this.board;
+    if (!b) return [];
+    const s = this.boardScale;
+    if (b.stage === 'asking') return [this.pixel(this.w / 2, this.by(150), 'GAME OVER', 5 * s, BOARD_WHITE)];
+    return b.stage === 'initials' ? this.initialsBuild(b, s) : this.tableBuild(b, s);
+  }
+
+  /** Three letters, each with an arrow above (the next letter) and below (the one before), and OK. */
+  private initialsBuild(b: BoardState, s: number) {
+    const { w } = this;
+    const run = b.run;
+    const out: Phaser.GameObjects.GameObject[] = [this.pixel(w / 2, this.by(26), 'GAME OVER', 5 * s, BOARD_WHITE)];
+    // The run, its class in its colour.
+    const stats = this.pixel(0, this.by(80), `TIME ${clock(run.time)}   LV ${run.level}   `, 2 * s, BOARD_DIM, 0);
+    const cls = this.pixel(0, this.by(80), className(run.class), 2 * s, classColour(run.class), 0);
+    const left = w / 2 - (stats.displayWidth + cls.displayWidth) / 2;
+    stats.setX(left);
+    cls.setX(left + stats.displayWidth);
+    out.push(stats, cls);
+    out.push(this.pixel(w / 2, this.by(112), `NEW HIGH SCORE!  ${b.place}`, 3 * s, BOARD_GOLD));
+    out.push(this.pixel(w / 2, this.by(150), 'ENTER YOUR INITIALS', 2 * s, BOARD_WHITE));
+    b.letters.forEach((ch, i) => {
+      const cx = w / 2 + (i - 1) * 64 * s;
+      const lit = i === b.at;
+      const up = this.pixel(cx, this.by(180), '^', 4 * s, lit ? BOARD_GOLD : BOARD_DIM);
+      const letter = this.pixel(cx, this.by(212), ch, 8 * s, lit ? BOARD_GOLD : BOARD_WHITE);
+      const down = this.pixel(cx, this.by(270), 'v', 4 * s, lit ? BOARD_GOLD : BOARD_DIM);
+      out.push(up, letter, down);
+      if (lit) out.push(this.add.rectangle(cx, letter.y + letter.displayHeight + 6 * s, 44 * s, 4 * s, 0xfbbf24));
+      out.push(
+        this.hitArea(cx, up.y + up.displayHeight / 2, 56 * s, 36 * s, () => this.stepLetter(i, 1)),
+        this.hitArea(cx, letter.y + letter.displayHeight / 2, 56 * s, letter.displayHeight + 8 * s, () => {
+          b.at = i;
+          this.buildMenu();
+        }),
+        this.hitArea(cx, down.y + down.displayHeight / 2, 56 * s, 36 * s, () => this.stepLetter(i, -1)),
+      );
+    });
+    if (b.note) out.push(this.pixel(w / 2, this.by(300), b.note, 2 * s, BOARD_RED));
+    const okY = this.by(333);
+    const ok = this.add.rectangle(w / 2, okY, 84 * s, 34 * s, 0x0b1120, 0.6).setStrokeStyle(2, FOCUS_TEAL);
+    this.makeButton(ok, () => this.submitInitials(), true);
+    out.push(ok, this.pixel(w / 2, okY - 7 * s, 'OK', 2 * s, BOARD_TEAL));
+    return out;
+  }
+
+  /** The board: a tab for everyone and one per class, the top 10 (yours in gold), then on to the death screen. */
+  private tableBuild(b: BoardState, s: number) {
+    const { w, h } = this;
+    // Anywhere that isn't a tab goes on.
+    const out: Phaser.GameObjects.GameObject[] = [this.hitArea(w / 2, h / 2, w, h, () => this.boardArmed() && this.leaveBoard())];
+    out.push(this.pixel(w / 2, this.by(18), 'HIGH SCORES', 4 * s, BOARD_GOLD));
+    const tabs = BOARD_TABS.map((t) => this.pixel(0, this.by(64), t === 'all' ? 'ALL' : className(t), 2 * s, t === 'all' ? BOARD_WHITE : classColour(t), 0));
+    const gap = 36 * s;
+    let x = w / 2 - (tabs.reduce((sum, t) => sum + t.displayWidth, 0) + gap * (tabs.length - 1)) / 2;
+    tabs.forEach((img, i) => {
+      const tab = BOARD_TABS[i];
+      img.setX(x);
+      out.push(img, this.hitArea(x + img.displayWidth / 2, img.y + img.displayHeight / 2, img.displayWidth + gap * 0.8, img.displayHeight + 24 * s, () => this.showTab(tab)));
+      if (tab === b.tab) out.push(this.add.rectangle(x - 2 * s, img.y + img.displayHeight + 4 * s, img.displayWidth + 4 * s, 2 * s, tab === 'all' ? 0xf8fafc : TRAIT_COLOURS[tab]).setOrigin(0, 0));
+      else img.setAlpha(0.6);
+      x += img.displayWidth + gap;
+    });
+    // RANK NAME CLASS LV TIME; the level and time line up on their right.
+    const col = { rank: 0, name: 76, cls: 150, lv: 284, time: 376 };
+    const left = w / 2 - (col.time * s) / 2;
+    const at = (c: number) => left + c * s;
+    out.push(
+      this.pixel(at(col.rank), this.by(98), 'RANK', 2 * s, BOARD_DIM, 0),
+      this.pixel(at(col.name), this.by(98), 'NAME', 2 * s, BOARD_DIM, 0),
+      this.pixel(at(col.cls), this.by(98), 'CLASS', 2 * s, BOARD_DIM, 0),
+      this.pixel(at(col.lv), this.by(98), 'LV', 2 * s, BOARD_DIM, 1),
+      this.pixel(at(col.time), this.by(98), 'TIME', 2 * s, BOARD_DIM, 1),
+    );
+    const rows = b.rows[b.tab];
+    const say = (text: string) => out.push(this.pixel(w / 2, this.by(190), text, 2 * s, BOARD_DIM));
+    if (rows === undefined || rows === 'loading') say('LOADING...');
+    else if (rows === null) say("CAN'T REACH THE BOARD");
+    else if (!rows.length) say('NO SCORES YET');
+    else
+      rows.forEach((score, i) => {
+        const y = this.by(122 + i * 21);
+        const ink = b.marks[b.tab] === i ? BOARD_GOLD : BOARD_WHITE;
+        out.push(
+          this.pixel(at(col.rank), y, ORDINALS[i], 2 * s, ink, 0),
+          this.pixel(at(col.name), y, score.initials, 2 * s, ink, 0),
+          this.pixel(at(col.cls), y, className(score.class), 2 * s, classColour(score.class), 0),
+          this.pixel(at(col.lv), y, String(score.level), 2 * s, ink, 1),
+          this.pixel(at(col.time), y, clock(score.time), 2 * s, ink, 1),
+        );
+        if (b.marks[b.tab] === i) out.push(this.pixel(at(col.time) + 12 * s, y, '<', 2 * s, BOARD_GOLD, 0));
+      });
+    if (b.note) out.push(this.pixel(w / 2, this.by(334), b.note, 2 * s, BOARD_RED));
+    out.push(this.pixel(w / 2, this.by(352), this.sys.game.device.input.touch ? 'TAP TO GO ON' : 'CLICK TO GO ON', 2 * s, BOARD_DIM));
+    return out;
+  }
+
   private openMenu(build: () => Phaser.GameObjects.GameObject[], dim: MenuDim = MENU_DIM) {
+    this.keyHook = null;
     this.menuDim = dim;
     this.lowerPower();
     this.dismissHint();
@@ -1522,6 +1830,8 @@ export class UIScene extends Phaser.Scene {
 
   /** WASD and the arrows move the focus in the open menu; Enter presses the focused button. */
   private menuKey(ev: KeyboardEvent) {
+    // The board takes its own keys (typing initials, its tabs).
+    if (this.keyHook?.(ev)) return;
     if (!this.menu || !this.focusables.length) return;
     const dir = MENU_KEYS[ev.code];
     if (dir) return this.moveFocus(dir[0], dir[1]);

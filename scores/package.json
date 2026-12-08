@@ -1,0 +1,19 @@
+{
+  "name": "bullet-shell-scores",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "db:migrate:local": "wrangler d1 migrations apply bullet-shell-scores --local",
+    "db:migrate:remote": "wrangler d1 migrations apply bullet-shell-scores --remote",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit",
+    "test": "node --test test/api.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "4.20260626.1",
+    "typescript": "6.0.3",
+    "wrangler": "4.105.0"
+  }
+}
